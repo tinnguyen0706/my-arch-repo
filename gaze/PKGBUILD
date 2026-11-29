@@ -1,7 +1,7 @@
 # Maintainer: Gundu Labs <maintainers@gundulabs.com>
 
 pkgname=gaze
-pkgver=0.5.3
+pkgver=0.6.0
 _ort_ver=1.32.0
 pkgrel=1
 pkgdesc="Daemon, CLI, and PAM integration for Gaze"
@@ -41,7 +41,7 @@ source=(
   "microsoft.ml.onnxruntime.${_ort_ver}.nupkg::https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${_ort_ver}/microsoft.ml.onnxruntime.${_ort_ver}.nupkg"
 )
 sha256sums=(
-  '6bec57f478f9a034441d8cf563b085d9ab7c8b7145f280db8c599ada5f05a8fa'
+  '9b171e11f524a449fc26e0f98418ce6b1fe6f13d5426910b0e8d392c9f708090'
   'a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db'
 )
 
