@@ -6,6 +6,35 @@ import subprocess
 import sys
 import urllib.request
 
+def refresh_srcinfo(pkg_dir, pkgver, pkgrel, sources, checksums):
+    srcinfo_path = os.path.join(pkg_dir, ".SRCINFO")
+    if not os.path.isfile(srcinfo_path):
+        return False
+
+    with open(srcinfo_path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    fields = {
+        "pkgver": [pkgver],
+        "pkgrel": [pkgrel],
+        "source": sources,
+        "sha256sums": checksums,
+    }
+    for field, values in fields.items():
+        prefix = f"\t{field} = "
+        indexes = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+        if not indexes:
+            continue
+        if len(indexes) != len(values):
+            print(f"Warning: cannot safely refresh {field} entries in {srcinfo_path}", file=sys.stderr)
+            return False
+        for index, value in zip(indexes, values):
+            lines[index] = f"{prefix}{value}"
+
+    with open(srcinfo_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return True
+
 def calculate_sha256(filepath):
     h = hashlib.sha256()
     with open(filepath, "rb") as f:
@@ -22,6 +51,8 @@ def update_pkgbuild_checksums(pkg_dir):
     bash_script = f"""
     cd "{pkg_dir}"
     source PKGBUILD 2>/dev/null || exit 1
+    printf "PKGVER:%s\n" "$pkgver"
+    printf "PKGREL:%s\n" "$pkgrel"
     for s in "${{source[@]}}"; do
         printf "SOURCE:%s\\n" "$s"
     done
@@ -36,11 +67,16 @@ def update_pkgbuild_checksums(pkg_dir):
 
     sources = []
     old_sums = []
+    pkgver = pkgrel = None
     for line in res.stdout.splitlines():
         if line.startswith("SOURCE:"):
             sources.append(line[len("SOURCE:"):])
         elif line.startswith("SUM:"):
             old_sums.append(line[len("SUM:"):])
+        elif line.startswith("PKGVER:"):
+            pkgver = line[len("PKGVER:"):]
+        elif line.startswith("PKGREL:"):
+            pkgrel = line[len("PKGREL:"):]
 
     if not old_sums:
         return
@@ -90,6 +126,8 @@ def update_pkgbuild_checksums(pkg_dir):
         with open(pkgbuild_path, "w", encoding="utf-8") as f:
             f.write(new_content)
         print(f"Updated sha256sums for {pkg_dir}")
+        if pkgver is not None and pkgrel is not None:
+            refresh_srcinfo(pkg_dir, pkgver, pkgrel, sources, new_sums)
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

@@ -140,7 +140,11 @@ jobs:
 
                 if [[ -n "$gh_repo" && "$gh_repo" =~ ^[^/]+/[^/]+$ ]]; then
                   echo "Found GitHub upstream for $pkg: $gh_repo"
-                  latest_tag=$(gh api "repos/$gh_repo/releases/latest" --jq '.tag_name' 2>/dev/null || gh api "repos/$gh_repo/tags" --jq '.[0].name' 2>/dev/null || true)
+                  official_repo=$(awk -F'"' '/^_official_repo=/{print $2; exit}' "$pkg/PKGBUILD")
+                  latest_tag=""
+                  if [[ -z "$official_repo" ]]; then
+                    latest_tag=$(gh api "repos/$gh_repo/releases/latest" --jq '.tag_name' 2>/dev/null || gh api "repos/$gh_repo/tags" --jq '.[0].name' 2>/dev/null || true)
+                  fi
                   latest_ver="${latest_tag#v}"
                   current_ver=$(grep -E '^pkgver=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ')
 
@@ -171,7 +175,7 @@ jobs:
                   fi
 
                   pkg_changed=false
-                  if [[ -n "$latest_ver" && "$latest_ver" != "$current_ver" ]]; then
+                  if [[ -z "$official_repo" && -n "$latest_ver" && "$latest_ver" != "$current_ver" ]]; then
                     echo "New upstream release detected for $pkg ($gh_repo): $current_ver -> $latest_ver"
                     sed -i "s/^pkgver=.*/pkgver=$latest_ver/" "$pkg/PKGBUILD"
                     sed -i "s/^pkgrel=.*/pkgrel=1/" "$pkg/PKGBUILD"
@@ -181,6 +185,29 @@ jobs:
                     fi
                     pkg_changed=true
                   fi
+
+                  if [[ -n "$official_repo" ]]; then
+                    current_ver=$(grep -E '^pkgver=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ')
+                    upstream_pkgrel=$(grep -E '^_upstream_pkgrel=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ')
+                    if [[ -n "$upstream_pkgrel" ]] && official_update=$(python3 .github/scripts/check-official-package.py "$official_repo" "$pkg" "$current_ver" "$upstream_pkgrel"); then
+                      if [[ -n "$official_update" ]]; then
+                        IFS=$'\t' read -r official_ver official_pkgrel <<< "$official_update"
+                        local_pkgrel=$(grep -E '^pkgrel=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ')
+                        next_pkgrel=$((local_pkgrel + 1))
+                        if [[ "$official_ver" != "$current_ver" ]]; then
+                          next_pkgrel=1
+                        fi
+                        echo "Official repository update detected for $pkg: $current_ver-$upstream_pkgrel -> $official_ver-$official_pkgrel"
+                        sed -i "s/^pkgver=.*/pkgver=$official_ver/" "$pkg/PKGBUILD"
+                        sed -i "s/^_upstream_pkgrel=.*/_upstream_pkgrel=$official_pkgrel/" "$pkg/PKGBUILD"
+                        sed -i "s/^pkgrel=.*/pkgrel=$next_pkgrel/" "$pkg/PKGBUILD"
+                        pkg_changed=true
+                      fi
+                    else
+                      echo "::warning::Could not check official package repository for $pkg"
+                    fi
+                  fi
+
                   if [[ "$pkg_changed" == "true" ]]; then
                     if [[ -f .github/scripts/update-checksums.py ]]; then
                       python3 .github/scripts/update-checksums.py "$pkg" || echo "::warning::Failed to update checksums for $pkg"
