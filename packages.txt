@@ -32,3 +32,4 @@ local:gaze
 local:writecanvas
 local:t501-tablet-driver
 local:hollow-knight-cursor-theme
+local:net-merge

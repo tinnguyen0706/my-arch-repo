@@ -1,0 +1,10 @@
+post_install() {
+    setcap cap_net_admin,cap_net_raw+ep /usr/bin/net-merge || echo 'net-merge: setcap failed; run: sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/net-merge'
+    printf '%s\n' \
+        'Start net-merge with: net-merge tray (requires a StatusNotifierItem tray).' \
+        'Autostart is disabled by default; enable it from the tray menu if wanted.'
+}
+
+post_upgrade() {
+    post_install
+}

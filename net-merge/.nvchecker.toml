@@ -1,0 +1,5 @@
+[net-merge]
+source = "github"
+github = "net-merge/net-merge"
+prefix = "v"
+use_latest_release = true
