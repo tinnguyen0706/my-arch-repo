@@ -1,6 +1,6 @@
 pkgname=headroom-ai
 pkgver=0.45.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Compress tool outputs, logs, files, and RAG chunks before they reach the LLM. 20% fewer tokens for coding agents, 60-95% fewer tokens for JSON, same answers. Library, proxy, MCP server."
 arch=('x86_64')
 url="https://github.com/headroomlabs-ai/headroom"
@@ -9,14 +9,12 @@ depends=('python>=3.14' 'python<3.15' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'maturin' 'uv' 'cmake' 'pkgconf')
 conflicts=('headroom' 'headroom-ai-bin')
 options=('!strip' '!debug')
-source=("https://files.pythonhosted.org/packages/source/h/$pkgname/${pkgname//-/_}-$pkgver.tar.gz"
-        "uv-$pkgver.lock::https://raw.githubusercontent.com/headroomlabs-ai/headroom/v$pkgver/uv.lock")
-sha256sums=('98702fcc5dae57592d71166aed035b2269e1875863febfca8a2a1fae8bae8e9d'
-            'aa53aa0398ba6ee8b200a5e6ec2d3d55b68946867689abedde586ce6fb3e6d90')
+# The PyPI sdist prunes workspace members but retains the full Cargo.lock.
+source=("$pkgname-$pkgver.tar.gz::https://github.com/headroomlabs-ai/headroom/archive/v$pkgver.tar.gz")
+sha256sums=('6ca5a114b863383cf35b79fac7589c4476d3c85aac49aae8561e65f85f44e2cf')
 
 prepare() {
-    cd "${pkgname//-/_}-$pkgver"
-    cp "$srcdir/uv-$pkgver.lock" uv.lock
+    cd "headroom-$pkgver"
     export UV_CACHE_DIR="$srcdir/uv-cache" UV_PYTHON_DOWNLOADS=never UV_NO_CONFIG=1
     # The supported isolated install preserves upstream security floors missing in system packages.
     UV_PROJECT_ENVIRONMENT="$srcdir/runtime" uv sync --frozen --no-dev --extra proxy \
@@ -26,7 +24,7 @@ prepare() {
 }
 
 build() {
-    cd "${pkgname//-/_}-$pkgver"
+    cd "headroom-$pkgver"
     export CARGO_HOME="$srcdir/cargo-home"
     export CFLAGS+=' -fno-lto -fPIC'
     export CXXFLAGS+=' -fno-lto -fPIC'
@@ -67,7 +65,7 @@ PY
 }
 
 package() {
-    cd "${pkgname//-/_}-$pkgver"
+    cd "headroom-$pkgver"
     local runtime="$pkgdir/usr/lib/$pkgname" script
     export UV_CACHE_DIR="$srcdir/uv-cache" UV_PYTHON_DOWNLOADS=never UV_NO_CONFIG=1
     uv venv --relocatable --python /usr/bin/python "$runtime"
