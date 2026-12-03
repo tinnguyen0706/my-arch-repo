@@ -1,7 +1,7 @@
 pkgbase = oh-my-pi
 	pkgdesc = ⌥ Coding agent with the IDE wired in. Built by Stencil Labs.
 	pkgver = 19.4.1
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/can1357/oh-my-pi
 	arch = x86_64
 	license = MIT

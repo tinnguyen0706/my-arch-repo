@@ -1,6 +1,6 @@
 pkgname=oh-my-pi
 pkgver=19.4.1
-pkgrel=1
+pkgrel=2
 pkgdesc="⌥ Coding agent with the IDE wired in. Built by Stencil Labs."
 arch=('x86_64')
 url="https://github.com/can1357/oh-my-pi"
@@ -37,8 +37,9 @@ prepare() {
 build() {
     cd "$pkgname-$pkgver"
     export RUSTUP_TOOLCHAIN="$(awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml)"
-    export CFLAGS+=' -fno-lto'
-    export CXXFLAGS+=' -fno-lto'
+    # Opus replaces CMake's default flags when removing Arch LTO; preserve PIC.
+    export CFLAGS+=' -fno-lto -fPIC'
+    export CXXFLAGS+=' -fno-lto -fPIC'
     export CMAKE_POLICY_VERSION_MINIMUM=3.5
     if check_option lto y; then
         export CARGO_PROFILE_RELEASE_LTO=thin
