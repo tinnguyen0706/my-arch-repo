@@ -1,0 +1,77 @@
+pkgname=oh-my-pi
+pkgver=19.4.1
+pkgrel=1
+pkgdesc="⌥ Coding agent with the IDE wired in. Built by Stencil Labs."
+arch=('x86_64')
+url="https://github.com/can1357/oh-my-pi"
+license=('MIT')
+depends=('gcc-libs' 'glibc')
+makedepends=('bun>=1.4.4' 'rustup' 'clang' 'cmake' 'ninja' 'pkgconf' 'openssl' 'git')
+optdepends=(
+    'alsa-lib: low-latency microphone capture and gapless speaker playback'
+    'libpulse: low-latency microphone capture and gapless speaker playback'
+    'libpipewire: ScreenCast portal/PipeWire capture'
+    'at-spi2-core: AT-SPI accessibility'
+    'xdg-desktop-portal: RemoteDesktop portal'
+    'xdg-desktop-portal-impl: RemoteDesktop portal'
+    'chromium: Managed Chromium'
+    'git: git worktrees'
+    'python: retained IPython-style Python kernel'
+)
+provides=('omp')
+conflicts=('omp' 'oh-my-pi-bin' 'oh-my-pi-git')
+options=('!strip' '!debug')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/can1357/oh-my-pi/archive/v$pkgver.tar.gz")
+sha256sums=('5da74666222e68cdcad4f1932ef182a96153cd5b70a7176b2cb9c68005f0741a')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    local toolchain
+    toolchain=$(awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml)
+    rustup toolchain install "$toolchain" --profile minimal --no-self-update
+    RUSTUP_TOOLCHAIN="$toolchain" cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+    bun install --frozen-lockfile --ignore-scripts
+    bun run prepare
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN="$(awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml)"
+    export CFLAGS+=' -fno-lto'
+    export CXXFLAGS+=' -fno-lto'
+    export CMAKE_POLICY_VERSION_MINIMUM=3.5
+    if check_option lto y; then
+        export CARGO_PROFILE_RELEASE_LTO=thin
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+    fi
+
+    # Follow upstream's Nix source build, retaining makepkg's CPU target flags.
+    cargo build --release --frozen --target "$CARCH-unknown-linux-gnu" -p omp-natives
+    install -Dm755 "target/$CARCH-unknown-linux-gnu/release/libpi_natives.so"         packages/natives/native/pi_natives.linux-x64.node
+    bun scripts/stamp-native-version.ts packages/natives/native/pi_natives.linux-x64.node
+    BUN_COMPILE_EXECUTABLE_PATH=/usr/bin/bun bun --cwd=packages/coding-agent run build
+
+    mkdir -p "$srcdir/cli-home"
+    local shell
+    for shell in bash zsh fish; do
+        HOME="$srcdir/cli-home" XDG_CONFIG_HOME="$srcdir/cli-home/.config"             XDG_CACHE_HOME="$srcdir/cli-home/.cache" XDG_DATA_HOME="$srcdir/cli-home/.local/share"             packages/coding-agent/dist/omp completions "$shell" > "$srcdir/omp.$shell"
+    done
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    HOME="$srcdir/cli-home" XDG_CONFIG_HOME="$srcdir/cli-home/.config"         XDG_CACHE_HOME="$srcdir/cli-home/.cache" XDG_DATA_HOME="$srcdir/cli-home/.local/share"         packages/coding-agent/dist/omp --smoke-test
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 packages/coding-agent/dist/omp "$pkgdir/usr/bin/omp"
+    install -Dm644 "$srcdir/omp.bash" "$pkgdir/usr/share/bash-completion/completions/omp"
+    install -Dm644 "$srcdir/omp.zsh" "$pkgdir/usr/share/zsh/site-functions/_omp"
+    install -Dm644 "$srcdir/omp.fish" "$pkgdir/usr/share/fish/vendor_completions.d/omp.fish"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 packages/coding-agent/LICENSE "$pkgdir/usr/share/licenses/$pkgname/coding-agent-LICENSE"
+    install -Dm644 packages/natives/LICENSE "$pkgdir/usr/share/licenses/$pkgname/natives-LICENSE"
+    install -Dm644 packages/coding-agent/THIRD-PARTY-NOTICES.txt         "$pkgdir/usr/share/licenses/$pkgname/coding-agent-THIRD-PARTY-NOTICES.txt"
+    install -Dm644 packages/natives/THIRD-PARTY-NOTICES.txt         "$pkgdir/usr/share/licenses/$pkgname/natives-THIRD-PARTY-NOTICES.txt"
+}

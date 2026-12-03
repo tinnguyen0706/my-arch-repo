@@ -1,0 +1,36 @@
+pkgbase = oh-my-pi
+	pkgdesc = ⌥ Coding agent with the IDE wired in. Built by Stencil Labs.
+	pkgver = 19.4.1
+	pkgrel = 1
+	url = https://github.com/can1357/oh-my-pi
+	arch = x86_64
+	license = MIT
+	makedepends = bun>=1.4.4
+	makedepends = rustup
+	makedepends = clang
+	makedepends = cmake
+	makedepends = ninja
+	makedepends = pkgconf
+	makedepends = openssl
+	makedepends = git
+	depends = gcc-libs
+	depends = glibc
+	optdepends = alsa-lib: low-latency microphone capture and gapless speaker playback
+	optdepends = libpulse: low-latency microphone capture and gapless speaker playback
+	optdepends = libpipewire: ScreenCast portal/PipeWire capture
+	optdepends = at-spi2-core: AT-SPI accessibility
+	optdepends = xdg-desktop-portal: RemoteDesktop portal
+	optdepends = xdg-desktop-portal-impl: RemoteDesktop portal
+	optdepends = chromium: Managed Chromium
+	optdepends = git: git worktrees
+	optdepends = python: retained IPython-style Python kernel
+	provides = omp
+	conflicts = omp
+	conflicts = oh-my-pi-bin
+	conflicts = oh-my-pi-git
+	options = !strip
+	options = !debug
+	source = oh-my-pi-19.4.1.tar.gz::https://github.com/can1357/oh-my-pi/archive/v19.4.1.tar.gz
+	sha256sums = 5da74666222e68cdcad4f1932ef182a96153cd5b70a7176b2cb9c68005f0741a
+
+pkgname = oh-my-pi

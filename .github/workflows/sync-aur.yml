@@ -145,7 +145,8 @@ jobs:
                   if [[ -z "$official_repo" ]]; then
                     latest_tag=$(gh api "repos/$gh_repo/releases/latest" --jq '.tag_name' 2>/dev/null || gh api "repos/$gh_repo/tags" --jq '.[0].name' 2>/dev/null || true)
                   fi
-                  latest_ver="${latest_tag#v}"
+                  tag_prefix=$(awk -F'"' '/^prefix[[:space:]]*=/ {print $2; exit}' "$pkg/.nvchecker.toml" 2>/dev/null || true)
+                  latest_ver="${latest_tag#"${tag_prefix:-v}"}"
                   current_ver=$(grep -E '^pkgver=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ')
 
                   has_commithash=$(grep -E '^_commithash=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ' || true)

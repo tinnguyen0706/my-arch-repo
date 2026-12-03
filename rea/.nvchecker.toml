@@ -1,0 +1,5 @@
+[rea]
+source = "github"
+github = "morluto/rea"
+prefix = "rea-agents-"
+use_latest_release = true

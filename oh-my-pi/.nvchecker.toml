@@ -1,0 +1,5 @@
+[oh-my-pi]
+source = "github"
+github = "can1357/oh-my-pi"
+prefix = "v"
+use_latest_release = true

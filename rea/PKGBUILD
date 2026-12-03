@@ -1,0 +1,53 @@
+pkgname=rea
+pkgver=7.0.0
+pkgrel=1
+pkgdesc="Reverse engineer anything with agents, from app behavior down to native binaries."
+arch=('x86_64')
+url="https://github.com/morluto/rea"
+license=('MIT')
+depends=('nodejs>=26.12.1' 'npm' 'procps-ng')
+optdepends=(
+    'ghidra: Pseudocode, assembly, strings, symbols, calls and references'
+    'python: Optional workflows may also use Python'
+    'jdk-openjdk: Headless JADX and a full JDK on Linux/macOS/Windows x64'
+    'android-apktool: User-supplied Android resource decoder.'
+    'android-tools: User-supplied Android device tool.'
+    'python-pwntools: Caller-supplied offline ELF analysis package.'
+    'gdb: Caller-supplied debugger for the optional pwndbg core-file workflow.'
+    'pwndbg: separately obtained debugger extension.'
+    'chromium: A Chrome-family browser'
+    'mitmproxy: separately supplied network capture proxy.'
+    'binwalk: user-supplied firmware engine.'
+    'unblob: user-supplied firmware engine.'
+    'wabt: external WebAssembly tools'
+    'yara: Caller-supplied yara 4.x'
+    'wireshark-cli: Caller-supplied tshark and capinfos on Linux (prlimit) or Windows'
+    'sigrok-cli: Linux: sigrok-cli 0.7.2 + prlimit'
+    'util-linux: Linux: TShark 4.x + prlimit'
+    'binutils: caller-supplied GNU objdump and Rizin'
+    'rizin: caller-supplied GNU objdump and Rizin'
+)
+provides=("rea-agents=$pkgver")
+conflicts=('rea-agents' 'rea-bin' 'rea-git')
+options=('!strip')
+source=("rea-agents-$pkgver.tgz::https://registry.npmjs.org/rea-agents/-/rea-agents-$pkgver.tgz")
+sha256sums=('a416261db3116c5c2b8c6696562d12477afd76dc0ff33fb75a5a46284355d5ea')
+
+package() {
+    local runtime="$pkgdir/usr/lib/$pkgname"
+    install -d "$runtime" "$pkgdir/usr/bin" "$pkgdir/usr/share/licenses/$pkgname"
+
+    # The official npm release bundles its runtime, including prebuilt PTY/LZMA modules.
+    # Copy it directly: npm install would additionally fetch optional native dependencies.
+    cp -a "$srcdir/package/." "$runtime/"
+    rm -rf "$runtime/native/windows" \
+        "$runtime/node_modules/@lydell/"node-pty-{darwin-*,linux-arm64,win32-*} \
+        "$runtime/node_modules/@napi-rs/"lzma-{darwin-*,linux-arm64-*,linux-x64-musl,win32-*}
+
+    ln -s "../lib/$pkgname/scripts/rea.mjs" "$pkgdir/usr/bin/rea"
+    ln -s rea "$pkgdir/usr/bin/rea-agents"
+    install -m644 "$runtime/LICENSE" "$runtime/THIRD_PARTY_NOTICES.md" \
+        "$pkgdir/usr/share/licenses/$pkgname/"
+    mv "$runtime/licenses" "$pkgdir/usr/share/licenses/$pkgname/licenses"
+    ln -s "../../share/licenses/$pkgname/licenses" "$runtime/licenses"
+}

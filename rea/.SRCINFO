@@ -1,0 +1,38 @@
+pkgbase = rea
+	pkgdesc = Reverse engineer anything with agents, from app behavior down to native binaries.
+	pkgver = 7.0.0
+	pkgrel = 1
+	url = https://github.com/morluto/rea
+	arch = x86_64
+	license = MIT
+	depends = nodejs>=26.12.1
+	depends = npm
+	depends = procps-ng
+	optdepends = ghidra: Pseudocode, assembly, strings, symbols, calls and references
+	optdepends = python: Optional workflows may also use Python
+	optdepends = jdk-openjdk: Headless JADX and a full JDK on Linux/macOS/Windows x64
+	optdepends = android-apktool: User-supplied Android resource decoder.
+	optdepends = android-tools: User-supplied Android device tool.
+	optdepends = python-pwntools: Caller-supplied offline ELF analysis package.
+	optdepends = gdb: Caller-supplied debugger for the optional pwndbg core-file workflow.
+	optdepends = pwndbg: separately obtained debugger extension.
+	optdepends = chromium: A Chrome-family browser
+	optdepends = mitmproxy: separately supplied network capture proxy.
+	optdepends = binwalk: user-supplied firmware engine.
+	optdepends = unblob: user-supplied firmware engine.
+	optdepends = wabt: external WebAssembly tools
+	optdepends = yara: Caller-supplied yara 4.x
+	optdepends = wireshark-cli: Caller-supplied tshark and capinfos on Linux (prlimit) or Windows
+	optdepends = sigrok-cli: Linux: sigrok-cli 0.7.2 + prlimit
+	optdepends = util-linux: Linux: TShark 4.x + prlimit
+	optdepends = binutils: caller-supplied GNU objdump and Rizin
+	optdepends = rizin: caller-supplied GNU objdump and Rizin
+	provides = rea-agents=7.0.0
+	conflicts = rea-agents
+	conflicts = rea-bin
+	conflicts = rea-git
+	options = !strip
+	source = rea-agents-7.0.0.tgz::https://registry.npmjs.org/rea-agents/-/rea-agents-7.0.0.tgz
+	sha256sums = a416261db3116c5c2b8c6696562d12477afd76dc0ff33fb75a5a46284355d5ea
+
+pkgname = rea
