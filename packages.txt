@@ -35,3 +35,4 @@ local:hollow-knight-cursor-theme
 local:net-merge
 local:rea
 local:oh-my-pi
+local:headroom-ai

@@ -14,6 +14,7 @@ class MatrixTests(unittest.TestCase):
         recipes = {
             'go-app': "arch=('x86_64')\nbuild() { go build ./cmd/app; }\n",
             'rust-app': "arch=('x86_64')\nbuild() { cargo build --release; }\n",
+            'maturin-app': "arch=('x86_64')\nbuild() { maturin build --release; }\n",
             'official-binary': "arch=('x86_64')\nsource=('app.pkg.tar.zst')\npackage() { bsdtar -xf app.pkg.tar.zst -C $pkgdir usr; }\n",
             'data': "arch=('any')\npackage() { install data; }\n",
         }
@@ -35,6 +36,7 @@ class MatrixTests(unittest.TestCase):
         optimized = [('v3', 'x86_64_v3', 'tinhiem'), ('v4', 'x86_64_v4', 'tinhiem-v4')]
         self.assertEqual(targets['go-app'], optimized)
         self.assertEqual(targets['rust-app'], optimized)
+        self.assertEqual(targets['maturin-app'], optimized)
         self.assertEqual(targets['official-binary'], [('generic', 'x86_64', 'tinhiem')])
         self.assertEqual(targets['data'], [('generic', 'any', 'tinhiem')])
 

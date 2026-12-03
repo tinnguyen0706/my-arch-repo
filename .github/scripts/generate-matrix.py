@@ -9,7 +9,7 @@ for pkg in pkgs:
     p = Path(pkg) / 'PKGBUILD'
     content = p.read_text() if p.exists() else ''
     is_any = any(line.strip().startswith(("arch=('any')", 'arch=(any)')) for line in content.splitlines())
-    has_compile = any(tool in content for tool in ['cargo build', 'go build', 'cmake', 'meson', 'make '])
+    has_compile = any(tool in content for tool in ['cargo build', 'maturin build', 'go build', 'cmake', 'meson', 'make '])
     is_generic = is_any or not has_compile
 
     matrix.append({

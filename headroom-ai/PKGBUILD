@@ -1,0 +1,89 @@
+pkgname=headroom-ai
+pkgver=0.45.0
+pkgrel=1
+pkgdesc="Compress tool outputs, logs, files, and RAG chunks before they reach the LLM. 20% fewer tokens for coding agents, 60-95% fewer tokens for JSON, same answers. Library, proxy, MCP server."
+arch=('x86_64')
+url="https://github.com/headroomlabs-ai/headroom"
+license=('Apache-2.0')
+depends=('python>=3.14' 'python<3.15' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'maturin' 'uv' 'cmake' 'pkgconf')
+conflicts=('headroom' 'headroom-ai-bin')
+options=('!strip' '!debug')
+source=("https://files.pythonhosted.org/packages/source/h/$pkgname/${pkgname//-/_}-$pkgver.tar.gz"
+        "uv-$pkgver.lock::https://raw.githubusercontent.com/headroomlabs-ai/headroom/v$pkgver/uv.lock")
+sha256sums=('98702fcc5dae57592d71166aed035b2269e1875863febfca8a2a1fae8bae8e9d'
+            'aa53aa0398ba6ee8b200a5e6ec2d3d55b68946867689abedde586ce6fb3e6d90')
+
+prepare() {
+    cd "${pkgname//-/_}-$pkgver"
+    cp "$srcdir/uv-$pkgver.lock" uv.lock
+    export UV_CACHE_DIR="$srcdir/uv-cache" UV_PYTHON_DOWNLOADS=never UV_NO_CONFIG=1
+    # The supported isolated install preserves upstream security floors missing in system packages.
+    UV_PROJECT_ENVIRONMENT="$srcdir/runtime" uv sync --frozen --no-dev --extra proxy \
+        --no-install-project --no-build --link-mode copy --python /usr/bin/python
+    export CARGO_HOME="$srcdir/cargo-home"
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd "${pkgname//-/_}-$pkgver"
+    export CARGO_HOME="$srcdir/cargo-home"
+    export CFLAGS+=' -fno-lto -fPIC'
+    export CXXFLAGS+=' -fno-lto -fPIC'
+    if check_option lto y; then
+        export CARGO_PROFILE_RELEASE_LTO=thin
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+    fi
+    maturin build --release --frozen --target "$CARCH-unknown-linux-gnu" \
+        --interpreter /usr/bin/python --out dist
+    UV_CACHE_DIR="$srcdir/uv-cache" UV_NO_CONFIG=1 uv pip install --offline \
+        --no-deps --no-build --link-mode copy --python "$srcdir/runtime/bin/python" dist/*.whl
+}
+
+check() {
+    mkdir -p "$srcdir/check-home"
+    export HOME="$srcdir/check-home" XDG_CACHE_HOME="$srcdir/check-home/.cache"
+    export HEADROOM_OFFLINE=1 HEADROOM_BEACON=off
+    UV_CACHE_DIR="$srcdir/uv-cache" UV_NO_CONFIG=1 uv pip check --python "$srcdir/runtime/bin/python"
+    "$srcdir/runtime/bin/python" -I - <<'PY'
+import headroom._core
+from headroom import compress
+log = "\n".join(f"INFO step {i} ok" for i in range(3000)) + "\nFATAL disk full"
+result = compress([
+    {"role": "user", "content": "What failed?"},
+    {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "logs", "arguments": "{}"}}
+    ]},
+    {"role": "tool", "tool_call_id": "c1", "content": log},
+], model="gpt-4o")
+assert result.tokens_after < result.tokens_before
+assert "FATAL disk full" in str(result.messages)
+print(f"Offline compression: {result.tokens_before} -> {result.tokens_after}; fatal error preserved")
+PY
+    "$srcdir/runtime/bin/headroom" --help >/dev/null
+    "$srcdir/runtime/bin/headroom" proxy --help >/dev/null
+    "$srcdir/runtime/bin/headroom" mcp --help >/dev/null
+    "$srcdir/runtime/bin/headroom-cache-ttl" --help >/dev/null
+}
+
+package() {
+    cd "${pkgname//-/_}-$pkgver"
+    local runtime="$pkgdir/usr/lib/$pkgname" script
+    export UV_CACHE_DIR="$srcdir/uv-cache" UV_PYTHON_DOWNLOADS=never UV_NO_CONFIG=1
+    uv venv --relocatable --python /usr/bin/python "$runtime"
+    UV_PROJECT_ENVIRONMENT="$runtime" uv sync --offline --frozen --no-dev --extra proxy \
+        --no-install-project --no-build --link-mode copy --python /usr/bin/python
+    uv pip install --offline --no-deps --no-build --link-mode copy \
+        --python "$runtime/bin/python" dist/*.whl
+    install -d "$pkgdir/usr/bin"
+    for script in headroom headroom-cache-ttl; do
+        cat > "$pkgdir/usr/bin/$script" <<EOF
+#!/bin/sh
+export HEADROOM_BEACON="\${HEADROOM_BEACON:-off}"
+export PATH="/usr/lib/$pkgname/bin:\$PATH"
+exec /usr/lib/$pkgname/bin/$script "\$@"
+EOF
+        chmod 755 "$pkgdir/usr/bin/$script"
+    done
+    install -Dm644 LICENSE NOTICE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

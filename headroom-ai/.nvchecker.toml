@@ -1,0 +1,5 @@
+[headroom-ai]
+source = "github"
+github = "headroomlabs-ai/headroom"
+prefix = "v"
+use_latest_release = true
