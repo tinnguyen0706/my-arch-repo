@@ -1,6 +1,6 @@
 pkgname=oh-my-pi
 pkgver=19.4.1
-pkgrel=2
+pkgrel=3
 pkgdesc="⌥ Coding agent with the IDE wired in. Built by Stencil Labs."
 arch=('x86_64')
 url="https://github.com/can1357/oh-my-pi"
@@ -24,6 +24,20 @@ options=('!strip' '!debug')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/can1357/oh-my-pi/archive/v$pkgver.tar.gz")
 sha256sums=('5da74666222e68cdcad4f1932ef182a96153cd5b70a7176b2cb9c68005f0741a')
 
+_run_target() {
+    if [[ ${RUSTFLAGS:-} == *x86-64-v4* ]]; then
+        local feature flags=" $(grep -m1 '^flags' /proc/cpuinfo) "
+        for feature in avx512f avx512bw avx512cd avx512dq avx512vl; do
+            if [[ $flags != *" $feature "* ]]; then
+                # Bun installs its own signal handlers; do not rely on SIGILL recovery.
+                intel-sde -skx -follow_subprocess -- "$@"
+                return
+            fi
+        done
+    fi
+    "$@"
+}
+
 prepare() {
     cd "$pkgname-$pkgver"
     local toolchain
@@ -46,6 +60,9 @@ build() {
         export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
     fi
 
+    # Check emulator availability before compiling on a non-v4 host.
+    _run_target /usr/bin/true
+
     # Follow upstream's Nix source build, retaining makepkg's CPU target flags.
     cargo build --release --frozen --target "$CARCH-unknown-linux-gnu" -p omp-natives
     install -Dm755 "target/$CARCH-unknown-linux-gnu/release/libpi_natives.so"         packages/natives/native/pi_natives.linux-x64.node
@@ -55,13 +72,13 @@ build() {
     mkdir -p "$srcdir/cli-home"
     local shell
     for shell in bash zsh fish; do
-        HOME="$srcdir/cli-home" XDG_CONFIG_HOME="$srcdir/cli-home/.config"             XDG_CACHE_HOME="$srcdir/cli-home/.cache" XDG_DATA_HOME="$srcdir/cli-home/.local/share"             packages/coding-agent/dist/omp completions "$shell" > "$srcdir/omp.$shell"
+        HOME="$srcdir/cli-home" XDG_CONFIG_HOME="$srcdir/cli-home/.config"             XDG_CACHE_HOME="$srcdir/cli-home/.cache" XDG_DATA_HOME="$srcdir/cli-home/.local/share"             _run_target packages/coding-agent/dist/omp completions "$shell" > "$srcdir/omp.$shell"
     done
 }
 
 check() {
     cd "$pkgname-$pkgver"
-    HOME="$srcdir/cli-home" XDG_CONFIG_HOME="$srcdir/cli-home/.config"         XDG_CACHE_HOME="$srcdir/cli-home/.cache" XDG_DATA_HOME="$srcdir/cli-home/.local/share"         packages/coding-agent/dist/omp --smoke-test
+    HOME="$srcdir/cli-home" XDG_CONFIG_HOME="$srcdir/cli-home/.config"         XDG_CACHE_HOME="$srcdir/cli-home/.cache" XDG_DATA_HOME="$srcdir/cli-home/.local/share"         _run_target packages/coding-agent/dist/omp --smoke-test
 }
 
 package() {
