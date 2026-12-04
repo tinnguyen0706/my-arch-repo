@@ -1,4 +1,4 @@
-pkgbase = rea
+pkgbase = rea-agents
 	pkgdesc = Reverse engineer anything with agents, from app behavior down to native binaries.
 	pkgver = 7.0.0
 	pkgrel = 1
@@ -27,12 +27,12 @@ pkgbase = rea
 	optdepends = util-linux: Linux: TShark 4.x + prlimit
 	optdepends = binutils: caller-supplied GNU objdump and Rizin
 	optdepends = rizin: caller-supplied GNU objdump and Rizin
-	provides = rea-agents=7.0.0
-	conflicts = rea-agents
+	conflicts = rea
 	conflicts = rea-bin
 	conflicts = rea-git
+	replaces = rea
 	options = !strip
 	source = rea-agents-7.0.0.tgz::https://registry.npmjs.org/rea-agents/-/rea-agents-7.0.0.tgz
 	sha256sums = a416261db3116c5c2b8c6696562d12477afd76dc0ff33fb75a5a46284355d5ea
 
-pkgname = rea
+pkgname = rea-agents

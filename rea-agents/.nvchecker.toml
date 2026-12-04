@@ -1,4 +1,4 @@
-[rea]
+[rea-agents]
 source = "github"
 github = "morluto/rea"
 prefix = "rea-agents-"
