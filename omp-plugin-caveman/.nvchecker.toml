@@ -1,0 +1,5 @@
+[omp-plugin-caveman]
+source = "github"
+github = "JuliusBrussee/caveman"
+prefix = "v"
+use_latest_release = true

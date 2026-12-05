@@ -1,0 +1,60 @@
+# Maintainer: Tin Hiem
+pkgname=omp-plugin-caveman
+pkgver=5.1.0
+pkgrel=1
+pkgdesc='Caveman terse communication mode for Oh My Pi'
+arch=('any')
+url='https://github.com/JuliusBrussee/caveman'
+license=('Apache-2.0' 'MIT')
+depends=('oh-my-pi')
+makedepends=('nodejs>=18')
+optdepends=('python: Compress a memory file such as CLAUDE.md or a todo list into caveman format to save input tokens, keeping a readable backup.')
+install="$pkgname.install"
+source=("caveman-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('488f97b08a56d5ed27608da2dd6c5420a1f26ac816a2acd3b3ba76c7634e3707')
+
+build() {
+    cd "caveman-$pkgver"
+    # Use upstream's native installer without touching the builder's agent settings.
+    env -i PATH=/usr/bin:/bin HOME="$srcdir/plugin-home" \
+        XDG_CONFIG_HOME="$srcdir/plugin-home/.config" \
+        XDG_DATA_HOME="$srcdir/plugin-home/.local/share" \
+        XDG_CACHE_HOME="$srcdir/plugin-home/.cache" \
+        PI_CODING_AGENT_DIR="$srcdir/plugin-home/.omp/agent" \
+        node installer/install.js --only omp --non-interactive --no-mcp-shrink
+}
+
+check() {
+    node - "$srcdir/plugin-home/.omp/caveman-plugin" <<'NODE'
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const root = process.argv[2];
+const manifest = require(path.join(root, 'package.json'));
+const handlers = {};
+require(path.resolve(root, manifest.omp.extensions[0]))({
+    on(event, handler) { handlers[event] = handler; },
+});
+(async () => {
+    const base = ['Existing system instructions'];
+    const first = await handlers.before_agent_start({ systemPrompt: base });
+    assert.equal(first.systemPrompt[0], base[0]);
+    assert.match(first.systemPrompt[1], /Respond terse like smart caveman/);
+    assert.deepEqual(base, ['Existing system instructions']);
+    const next = await handlers.before_agent_start({ systemPrompt: base });
+    assert.deepEqual(next, first);
+    assert.equal(await handlers.before_agent_start(first), undefined);
+    let status;
+    await handlers.session_start({}, { ui: { setStatus(key, value) { status = [key, value]; } } });
+    assert.deepEqual(status, ['caveman', 'CAVEMAN']);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+NODE
+}
+
+package() {
+    install -dm755 "$pkgdir/usr/share/omp/plugins"
+    cp -a "$srcdir/plugin-home/.omp/caveman-plugin" "$pkgdir/usr/share/omp/plugins/caveman"
+    cd "caveman-$pkgver"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+    install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}

@@ -1,0 +1,14 @@
+post_install() {
+    printf '%s\n' \
+        'Register Caveman for your user, without sudo:' \
+        '  omp plugin install /usr/share/omp/plugins/caveman' \
+        'Restart OMP after registration. Caveman loads automatically in new sessions.' \
+        'If caveman is already registered elsewhere, run: omp plugin uninstall caveman' \
+        'Then register the packaged path above. Existing user settings are not changed by pacman.'
+}
+
+pre_remove() {
+    printf '%s\n' \
+        'Each user who registered this plugin should run, without sudo:' \
+        '  omp plugin uninstall caveman'
+}

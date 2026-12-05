@@ -1,0 +1,16 @@
+pkgbase = omp-plugin-caveman
+	pkgdesc = Caveman terse communication mode for Oh My Pi
+	pkgver = 5.1.0
+	pkgrel = 1
+	url = https://github.com/JuliusBrussee/caveman
+	install = omp-plugin-caveman.install
+	arch = any
+	license = Apache-2.0
+	license = MIT
+	makedepends = nodejs>=18
+	depends = oh-my-pi
+	optdepends = python: Compress a memory file such as CLAUDE.md or a todo list into caveman format to save input tokens, keeping a readable backup.
+	source = caveman-5.1.0.tar.gz::https://github.com/JuliusBrussee/caveman/archive/v5.1.0.tar.gz
+	sha256sums = 488f97b08a56d5ed27608da2dd6c5420a1f26ac816a2acd3b3ba76c7634e3707
+
+pkgname = omp-plugin-caveman
