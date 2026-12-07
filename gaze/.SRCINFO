@@ -1,6 +1,6 @@
 pkgbase = gaze
 	pkgdesc = Daemon, CLI, and PAM integration for Gaze
-	pkgver = 0.5.3
+	pkgver = 0.6.1
 	pkgrel = 1
 	url = https://gaze.gundulabs.com
 	install = gaze.install
@@ -26,9 +26,9 @@ pkgbase = gaze
 	noextract = microsoft.ml.onnxruntime.1.32.0.nupkg
 	backup = etc/dbus-1/system.d/com.gundulabs.Gaze.conf
 	backup = etc/gaze/config.toml
-	source = https://github.com/GunduLabs/gaze/archive/refs/tags/v0.5.3/gaze-0.5.3.tar.gz
+	source = https://github.com/GunduLabs/gaze/archive/refs/tags/v0.6.1/gaze-0.6.1.tar.gz
 	source = microsoft.ml.onnxruntime.1.32.0.nupkg::https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg
-	sha256sums = 6bec57f478f9a034441d8cf563b085d9ab7c8b7145f280db8c599ada5f05a8fa
+	sha256sums = 90d842c54d93579ea78de77f418d0fdd7342b97fa10064e001c4cfc1b4ed731f
 	sha256sums = a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db
 
 pkgname = gaze
