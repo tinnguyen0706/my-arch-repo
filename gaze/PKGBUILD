@@ -3,7 +3,7 @@
 pkgname=gaze
 pkgver=0.6.1
 _ort_ver=1.32.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Daemon, CLI, and PAM integration for Gaze"
 arch=('x86_64')
 url="https://gaze.gundulabs.com"
@@ -78,11 +78,9 @@ build() {
   cargo build --release --locked \
     --target "$CARCH-unknown-linux-gnu" \
     -p gaze-cli \
-    -p pam-gaze \
-    -p pam-gaze-grosshack
+    -p pam-gaze
   scripts/check-pam-link.sh \
-    "target/$CARCH-unknown-linux-gnu/release/libpam_gaze.so" \
-    "target/$CARCH-unknown-linux-gnu/release/libpam_gaze_grosshack.so"
+    "target/$CARCH-unknown-linux-gnu/release/libpam_gaze.so"
 }
 
 package() {
@@ -94,7 +92,7 @@ package() {
 
   # PAM modules
   install -Dm755 "target/$CARCH-unknown-linux-gnu/release/libpam_gaze.so" "$pkgdir/usr/lib/security/pam_gaze.so"
-  install -Dm755 "target/$CARCH-unknown-linux-gnu/release/libpam_gaze_grosshack.so" "$pkgdir/usr/lib/security/pam_gaze_grosshack.so"
+  ln -s pam_gaze.so "$pkgdir/usr/lib/security/pam_gaze_grosshack.so"
 
   # Systemd unit & configuration
   install -Dm644 "packaging/config/gazed.service" "$pkgdir/usr/lib/systemd/system/gazed.service"
@@ -109,4 +107,5 @@ package() {
 
   # Gaze project license
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSES/* -t "$pkgdir/usr/share/licenses/$pkgname/LICENSES/"
 }
