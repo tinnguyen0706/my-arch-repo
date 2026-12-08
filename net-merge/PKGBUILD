@@ -1,6 +1,6 @@
 pkgname=net-merge
-pkgver=0.4.2
-pkgrel=2
+pkgver=0.4.3
+pkgrel=1
 pkgdesc="Use all your network adapters at once. net-merge spreads every new connection over Wi-Fi, Ethernet and phone tethers, so downloads, games and browsers get the combined speed. It needs no server and no VPN. The tray icon needs StatusNotifierItem support."
 arch=('x86_64')
 url="https://github.com/net-merge/net-merge"
@@ -15,9 +15,11 @@ _archive="$pkgname-$pkgver-$_upstream_pkgrel-x86_64.pkg.tar.zst"
 source=("$_archive::https://pkg.net-merge.org/arch/x86_64/$_archive"
         "$_archive.signature::https://pkg.net-merge.org/arch/x86_64/$_archive.sig"
         "net-merge-key.pub::https://raw.githubusercontent.com/net-merge/net-merge/v$pkgver/packaging/apt-signing-key.asc")
-sha256sums=('d373907cd9a67b6220520c01a8458b2aaa05ef8385279570915434f127e1c3ad'
-            'a8b928bab5547201e75108530f20b5b95a69667f8cc2a350f5f4b5b67673260a'
-            '00ea8ecb629abfef908d372a6f7646f779522abe52fa75efc4b7755376baa1a8')
+sha256sums=(
+  '18b7ea81bac16719242aece68006da091130a71ae6ff4f4cfd9cfbf42a8486c3'
+  '6984997f2cab17e9cbee952d13bd63a8190beafae7fcd0aedbbc87ed0afcc2be'
+  '00ea8ecb629abfef908d372a6f7646f779522abe52fa75efc4b7755376baa1a8'
+)
 
 prepare() {
     local fingerprint keyring="$srcdir/net-merge-keyring.gpg"
