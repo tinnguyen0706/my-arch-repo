@@ -37,7 +37,6 @@ def parse_active_pkgs(packages_txt_path):
 def get_pkg_name(entry_name):
     # Package entry in DB is <pkgname>-<pkgver>-<pkgrel>
     # e.g. "fmess-0.1.34-1" -> "fmess"
-    # "umbriel-git-1:0.1.0.r1481.eb449f4-1" -> "umbriel-git"
     parts = entry_name.rsplit("-", 2)
     return parts[0] if len(parts) >= 3 else entry_name
 

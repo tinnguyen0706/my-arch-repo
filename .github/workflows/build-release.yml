@@ -84,7 +84,7 @@ jobs:
           wave2=()
           for p in "${pkgs[@]}"; do
             case "$p" in
-              open-wallpaper-engine|umbriel-git|office-craft|osu-lazer-bin|omp-plugin-caveman)
+              open-wallpaper-engine|office-craft|osu-lazer-bin|omp-plugin-caveman)
                 wave2+=("$p")
                 ;;
               *)

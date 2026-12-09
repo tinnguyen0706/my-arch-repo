@@ -1,7 +1,5 @@
 #####
 # AUR packages (Auto-synced from AUR, compiled for x86-64-v3 & v4)
-xdg-desktop-portal-umbriel-git
-umbriel-git
 open-wallpaper-engine
 waywallen
 wordcraft
