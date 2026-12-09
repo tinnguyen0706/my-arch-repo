@@ -1,6 +1,6 @@
 pkgname=zalo
-pkgver=26.11.20
-_commithash=fae3252
+pkgver=26.12.10
+_commithash=0eca4b2
 pkgrel=1
 pkgdesc="Zalo for Linux — Official Original Version (without ZaDark)"
 arch=('x86_64')
