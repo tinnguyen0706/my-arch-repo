@@ -1,7 +1,7 @@
 pkgbase = net-merge
 	pkgdesc = Use all your network adapters at once. net-merge spreads every new connection over Wi-Fi, Ethernet and phone tethers, so downloads, games and browsers get the combined speed. It needs no server and no VPN. The tray icon needs StatusNotifierItem support.
 	pkgver = 0.4.3
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/net-merge/net-merge
 	install = net-merge.install
 	arch = x86_64
@@ -10,7 +10,7 @@ pkgbase = net-merge
 	makedepends = libarchive
 	depends = libcap
 	conflicts = net-merge-bin
-	source = net-merge-0.4.3-1-x86_64.pkg.tar.zst::https://pkg.net-merge.org/arch/x86_64/net-merge-0.4.3-1-x86_64.pkg.tar.zst
+	source = net-merge-0.4.3-1-x86_64.pkg.tar.zst.upstream::https://pkg.net-merge.org/arch/x86_64/net-merge-0.4.3-1-x86_64.pkg.tar.zst
 	source = net-merge-0.4.3-1-x86_64.pkg.tar.zst.signature::https://pkg.net-merge.org/arch/x86_64/net-merge-0.4.3-1-x86_64.pkg.tar.zst.sig
 	source = net-merge-key.pub::https://raw.githubusercontent.com/net-merge/net-merge/v0.4.3/packaging/apt-signing-key.asc
 	sha256sums = 18b7ea81bac16719242aece68006da091130a71ae6ff4f4cfd9cfbf42a8486c3

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 import importlib.util
 from io import BytesIO
+import fnmatch
 from pathlib import Path
 import tarfile
+import subprocess
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +23,54 @@ class OfficialPackageTests(unittest.TestCase):
         pkgbuild = (ROOT.parents[1] / 'net-merge' / 'PKGBUILD').read_text()
         self.assertRegex(pkgbuild, r'(?m)^url="https://github\.com/net-merge/net-merge"$', msg='PKGBUILD URL must be discoverable by local-package sync')
         self.assertIn('_official_repo="https://pkg.net-merge.org/arch/x86_64"', pkgbuild)
+
+    def test_local_pkgrel_is_above_official_pkgrel(self):
+        pkgbuild = (ROOT.parents[1] / 'net-merge' / 'PKGBUILD').read_text()
+        fields = dict(line.split('=', 1) for line in pkgbuild.splitlines() if '=' in line and line.split('=', 1)[0] in {'pkgrel', '_upstream_pkgrel'})
+        self.assertGreater(int(fields['pkgrel']), int(fields['_upstream_pkgrel']))
+
+    def test_source_archives_are_not_mistaken_for_built_packages(self):
+        package_dir = ROOT.parents[1] / 'net-merge'
+        result = subprocess.run(
+            ['bash', '-ec', 'source PKGBUILD; printf "%s\\n" "${source[@]}"'],
+            cwd=package_dir, check=True, capture_output=True, text=True,
+        )
+        for source in result.stdout.splitlines():
+            filename = source.split('::')[0].rsplit('/', 1)[-1]
+            self.assertFalse(fnmatch.fnmatch(filename, '*.pkg.tar.zst'), filename)
+
+    def test_sync_keeps_local_release_above_upstream_and_previous_build(self):
+        workflow = (ROOT.parents[1] / '.github/workflows/sync-aur.yml').read_text()
+        start = workflow.index('                  if [[ -n "$official_repo" ]]; then')
+        end = workflow.index('                  if [[ "$pkg_changed" == "true" ]]; then', start)
+        script = (
+            'official_repo=https://example.invalid; pkg=$1; TEST_OFFICIAL_UPDATE=$2\n'
+            'python3() { printf "%s\\n" "$TEST_OFFICIAL_UPDATE"; }\n'
+            + textwrap.dedent(workflow[start:end])
+        )
+        cases = [
+            ('0.4.2', 2, 1, '0.4.3', 1, 2),
+            ('0.4.2', 9, 1, '0.4.3', 4, 5),
+            ('0.4.3', 2, 1, '0.4.3', 2, 3),
+            ('0.4.3', 7, 1, '0.4.3', 2, 8),
+            ('0.4.3', 2, 1, '0.4.3', 5, 6),
+        ]
+        for version, release, upstream, new_version, new_upstream, expected in cases:
+            with self.subTest(version=version, release=release, new_upstream=new_upstream):
+                with tempfile.TemporaryDirectory() as directory:
+                    pkgbuild = Path(directory) / 'PKGBUILD'
+                    pkgbuild.write_text(
+                        f'pkgver={version}\npkgrel={release}\n_upstream_pkgrel={upstream}\n'
+                    )
+                    subprocess.run(
+                        ['bash', '-eu', '-c', script, 'sync-test', directory,
+                         f'{new_version}\t{new_upstream}'],
+                        check=True, capture_output=True, text=True,
+                    )
+                    self.assertEqual(
+                        pkgbuild.read_text(),
+                        f'pkgver={new_version}\npkgrel={expected}\n_upstream_pkgrel={new_upstream}\n',
+                    )
 
     def test_reads_exact_package_version_from_repository_database(self):
         database = BytesIO()

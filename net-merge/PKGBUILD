@@ -1,6 +1,6 @@
 pkgname=net-merge
 pkgver=0.4.3
-pkgrel=1
+pkgrel=2
 pkgdesc="Use all your network adapters at once. net-merge spreads every new connection over Wi-Fi, Ethernet and phone tethers, so downloads, games and browsers get the combined speed. It needs no server and no VPN. The tray icon needs StatusNotifierItem support."
 arch=('x86_64')
 url="https://github.com/net-merge/net-merge"
@@ -12,7 +12,7 @@ install=net-merge.install
 _official_repo="https://pkg.net-merge.org/arch/x86_64"
 _upstream_pkgrel=1
 _archive="$pkgname-$pkgver-$_upstream_pkgrel-x86_64.pkg.tar.zst"
-source=("$_archive::https://pkg.net-merge.org/arch/x86_64/$_archive"
+source=("$_archive.upstream::https://pkg.net-merge.org/arch/x86_64/$_archive"
         "$_archive.signature::https://pkg.net-merge.org/arch/x86_64/$_archive.sig"
         "net-merge-key.pub::https://raw.githubusercontent.com/net-merge/net-merge/v$pkgver/packaging/apt-signing-key.asc")
 sha256sums=(
@@ -27,12 +27,12 @@ prepare() {
     [[ "$fingerprint" == '0168C7AB77721656904811AE904F61E7F4F1C2A1' ]]
     gpg --batch --yes --dearmor --output "$keyring" "$srcdir/net-merge-key.pub"
     local pkginfo
-    pkginfo=$(bsdtar -xOf "$srcdir/$_archive" .PKGINFO)
+    pkginfo=$(bsdtar -xOf "$srcdir/$_archive.upstream" .PKGINFO)
     grep -Fxq "pkgname = $pkgname" <<<"$pkginfo"
     grep -Fxq "pkgver = $pkgver-$_upstream_pkgrel" <<<"$pkginfo"
     grep -Fxq 'arch = x86_64' <<<"$pkginfo"
 }
 
 package() {
-    bsdtar -xf "$srcdir/$_archive" -C "$pkgdir" usr
+    bsdtar -xf "$srcdir/$_archive.upstream" -C "$pkgdir" usr
 }

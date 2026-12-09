@@ -193,10 +193,10 @@ jobs:
                     if [[ -n "$upstream_pkgrel" ]] && official_update=$(python3 .github/scripts/check-official-package.py "$official_repo" "$pkg" "$current_ver" "$upstream_pkgrel"); then
                       if [[ -n "$official_update" ]]; then
                         IFS=$'\t' read -r official_ver official_pkgrel <<< "$official_update"
+                        next_pkgrel=$((official_pkgrel + 1))
                         local_pkgrel=$(grep -E '^pkgrel=' "$pkg/PKGBUILD" | head -n 1 | cut -d= -f2 | tr -d '"'\'' ')
-                        next_pkgrel=$((local_pkgrel + 1))
-                        if [[ "$official_ver" != "$current_ver" ]]; then
-                          next_pkgrel=1
+                        if [[ "$official_ver" == "$current_ver" ]] && (( next_pkgrel <= local_pkgrel )); then
+                          next_pkgrel=$((local_pkgrel + 1))
                         fi
                         echo "Official repository update detected for $pkg: $current_ver-$upstream_pkgrel -> $official_ver-$official_pkgrel"
                         sed -i "s/^pkgver=.*/pkgver=$official_ver/" "$pkg/PKGBUILD"
