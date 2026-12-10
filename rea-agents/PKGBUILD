@@ -1,5 +1,5 @@
 pkgname=rea-agents
-pkgver=7.0.0
+pkgver=7.1.0
 pkgrel=1
 pkgdesc="Reverse engineer anything with agents, from app behavior down to native binaries."
 arch=('x86_64')
@@ -31,7 +31,9 @@ conflicts=('rea' 'rea-bin' 'rea-git')
 replaces=('rea')
 options=('!strip')
 source=("rea-agents-$pkgver.tgz::https://registry.npmjs.org/rea-agents/-/rea-agents-$pkgver.tgz")
-sha256sums=('a416261db3116c5c2b8c6696562d12477afd76dc0ff33fb75a5a46284355d5ea')
+sha256sums=(
+  'a5df17c007fd6a85072a368c9b944f57699185909cdeee690d0ba274cbebf439'
+)
 
 package() {
     local runtime="$pkgdir/usr/lib/$pkgname"

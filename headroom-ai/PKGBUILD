@@ -1,6 +1,6 @@
 pkgname=headroom-ai
-pkgver=0.45.0
-pkgrel=2
+pkgver=0.46.0
+pkgrel=1
 pkgdesc="Compress tool outputs, logs, files, and RAG chunks before they reach the LLM. 20% fewer tokens for coding agents, 60-95% fewer tokens for JSON, same answers. Library, proxy, MCP server."
 arch=('x86_64')
 url="https://github.com/headroomlabs-ai/headroom"
@@ -11,7 +11,9 @@ conflicts=('headroom' 'headroom-ai-bin')
 options=('!strip' '!debug')
 # The PyPI sdist prunes workspace members but retains the full Cargo.lock.
 source=("$pkgname-$pkgver.tar.gz::https://github.com/headroomlabs-ai/headroom/archive/v$pkgver.tar.gz")
-sha256sums=('6ca5a114b863383cf35b79fac7589c4476d3c85aac49aae8561e65f85f44e2cf')
+sha256sums=(
+  '6dd0f7d8742d1b6ec3e596b293040632899b4b50c8547c71e1a62739708802cc'
+)
 
 prepare() {
     cd "headroom-$pkgver"
