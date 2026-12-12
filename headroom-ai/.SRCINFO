@@ -1,7 +1,7 @@
 pkgbase = headroom-ai
 	pkgdesc = Compress tool outputs, logs, files, and RAG chunks before they reach the LLM. 20% fewer tokens for coding agents, 60-95% fewer tokens for JSON, same answers. Library, proxy, MCP server.
-	pkgver = 0.45.0
-	pkgrel = 2
+	pkgver = 0.46.0
+	pkgrel = 1
 	url = https://github.com/headroomlabs-ai/headroom
 	arch = x86_64
 	license = Apache-2.0
@@ -18,7 +18,7 @@ pkgbase = headroom-ai
 	conflicts = headroom-ai-bin
 	options = !strip
 	options = !debug
-	source = headroom-ai-0.45.0.tar.gz::https://github.com/headroomlabs-ai/headroom/archive/v0.45.0.tar.gz
-	sha256sums = 6ca5a114b863383cf35b79fac7589c4476d3c85aac49aae8561e65f85f44e2cf
+	source = headroom-ai-0.46.0.tar.gz::https://github.com/headroomlabs-ai/headroom/archive/v0.46.0.tar.gz
+	sha256sums = 6dd0f7d8742d1b6ec3e596b293040632899b4b50c8547c71e1a62739708802cc
 
 pkgname = headroom-ai
