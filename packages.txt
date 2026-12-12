@@ -13,6 +13,7 @@ canon-lbp2900-capt
 osu-mime
 osu-lazer-bin
 zapret2
+elyprismlauncher
 
 #####
 # Meta packages (Generic 'any')
