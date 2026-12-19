@@ -55,11 +55,20 @@ if [[ "$NEEDS_BUILD" == "false" ]]; then
   echo "$PKG ($TARGET_ARCH)" > "output/status-skipped-${PKG}-${TARGET_ARCH}.txt"
 else
   BUILD_LOG="/tmp/build-${PKG}-${TARGET_ARCH}.log"
+  BUILD_DIR="$GITHUB_WORKSPACE/$PKG"
+  # Keep the synced AUR recipe intact while applying the upstream lock fix.
+  if [[ "$PKG" == "waywallen" ]] && grep -qx 'pkgver=0.7.1' "$BUILD_DIR/PKGBUILD"; then
+    BUILD_DIR=$(mktemp -d) || exit 1
+    trap 'rm -rf -- "$BUILD_DIR"' EXIT
+    cp -a "$GITHUB_WORKSPACE/$PKG/." "$BUILD_DIR/" &&
+      patch --batch --fuzz=0 -d "$BUILD_DIR" -p1 < "$GITHUB_WORKSPACE/.github/scripts/waywallen-0.7.1-liffto.patch" &&
+      chown -R builder:builder "$BUILD_DIR" || exit 1
+  fi
   if [[ "$PKG" == "office-craft" ]]; then
     echo "Building meta-package $PKG with makepkg -d..."
     sudo -u builder bash -lc "cd '$GITHUB_WORKSPACE/$PKG' && makepkg -d --noconfirm" 2>&1 | tee "$BUILD_LOG" || true
   else
-    ASSUME_PKGS=$(sudo -u builder bash -lc "cd '$GITHUB_WORKSPACE/$PKG' && source PKGBUILD && echo \${pkgname[@]}")
+    ASSUME_PKGS=$(sudo -u builder bash -lc "cd '$BUILD_DIR' && source PKGBUILD && echo \${pkgname[@]}")
     ASSUME_ARGS=""
     for subpkg in $ASSUME_PKGS; do
       ASSUME_ARGS="$ASSUME_ARGS --assume-installed $subpkg"
@@ -69,13 +78,13 @@ else
     if [[ -x "$GITHUB_WORKSPACE/.github/scripts/rustc-wrapper.sh" ]]; then
       WRAPPER_EXPORT="export RUSTC_WRAPPER='$GITHUB_WORKSPACE/.github/scripts/rustc-wrapper.sh'; "
     fi
-    if ! sudo -u builder bash -lc "${WRAPPER_EXPORT}cd '$GITHUB_WORKSPACE/$PKG' && paru $PARU_FLAGS '$GITHUB_WORKSPACE/$PKG'" 2>&1 | tee "$BUILD_LOG"; then
+    if ! sudo -u builder bash -lc "${WRAPPER_EXPORT}cd '$BUILD_DIR' && paru $PARU_FLAGS '$BUILD_DIR'" 2>&1 | tee "$BUILD_LOG"; then
       echo "::warning::paru exited non-zero for $PKG; checking produced packages."
     fi
   fi
 
-  if ls "$PKG"/*.pkg.tar.zst >/dev/null 2>&1; then
-    mv "$PKG"/*.pkg.tar.zst output/
+  if ls "$BUILD_DIR"/*.pkg.tar.zst >/dev/null 2>&1; then
+    mv "$BUILD_DIR"/*.pkg.tar.zst output/
     echo "Build OK: $PKG ($TARGET_ARCH)"
     echo "$PKG ($TARGET_ARCH)" > "output/status-built-${PKG}-${TARGET_ARCH}.txt"
   else

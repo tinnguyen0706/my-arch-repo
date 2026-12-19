@@ -1,0 +1,19 @@
+--- a/PKGBUILD
++++ b/PKGBUILD
+@@ -31,4 +31,16 @@
+ prepare() {
+     cd "$pkgname"
++    patch -Np1 <<'LIFFTO_PATCH' || return 1
++--- a/lito.lock
+++++ b/lito.lock
++@@ -103,5 +103,5 @@
++ name = "liffto"
++-version = "0.1.2"
+++version = "0.1.3"
++ source = "registry+https://registry.litocpp.org/"
++-checksum = "3927f83d42727f7325351172e55976cb79f9c3b52b1636cdb57f1561b68cfde5"
+++checksum = "e4a05614c7f8af3d277fefb7f56c4c16dc6c2110a661b9b406c457d40bd17b20"
++ dependencies = [
++LIFFTO_PATCH
+     mkdir -p .lito
+     cat > .lito/config.toml << EOF

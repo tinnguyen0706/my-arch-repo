@@ -215,11 +215,11 @@ jobs:
       - name: Install freshly built wave 1 packages
         run: |
           shopt -s nullglob
-          pkgs=( /tmp/wave1-artifacts/*.pkg.tar.zst )
+          pkgs=( /tmp/wave1-artifacts/*-{any,x86_64,x86_64_${{ matrix.target.arch == 'v4' && 'v4' || 'v3' }}}.pkg.tar.zst )
           if (( ${#pkgs[@]} > 0 )); then
             echo "Installing freshly built wave 1 packages into build container:"
             printf -- '- %s\n' "${pkgs[@]}"
-            pacman -U --noconfirm --needed "${pkgs[@]}" 2>/dev/null || true
+            pacman -U --noconfirm --needed "${pkgs[@]}"
           fi
 
       - name: Build, Cache and Fallback Logic

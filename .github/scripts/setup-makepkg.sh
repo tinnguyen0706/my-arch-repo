@@ -19,6 +19,13 @@ echo "PACKAGECARCH=\"${TARGET_PKGCARCH}\"" >> /etc/makepkg.conf
 sed -i 's/^#*PACKAGER=.*/#PACKAGER=/g' /etc/makepkg.conf
 echo "PACKAGER=\"\${PACKAGER:-tinhiem <nguyentrongtin2807@gmail.com>}\"" >> /etc/makepkg.conf
 
+# CachyOS makepkg applies PACKAGECARCH when creating packages, but not when
+# get_pkg_arch() reports them via --packagelist. paru relies on --packagelist to
+# locate built dependencies, so make it report the same architecture suffix.
+if grep -q 'printf "%s\\n" "\$CARCH"' /usr/share/makepkg/util/pkgbuild.sh; then
+  sed -i 's|printf "%s\\n" "\$CARCH"|printf "%s\\n" "${PACKAGECARCH:-\$CARCH}"|g' /usr/share/makepkg/util/pkgbuild.sh
+fi
+
 echo 'export CARGO_HOST_RUSTFLAGS="-C target-cpu=x86-64-v3"' >> /etc/profile.d/cargo-host.sh
 echo 'export CARGO_TARGET_APPLIES_TO_HOST=false' >> /etc/profile.d/cargo-host.sh
 echo 'CARGO_HOST_RUSTFLAGS="-C target-cpu=x86-64-v3"' >> /etc/environment
@@ -34,6 +41,9 @@ echo "export RUSTC_WRAPPER=\"$WRAPPER_PATH\"" >> /home/builder/.bashrc
 # In v4 builds on runners without AVX-512 hardware:
 # Install emulator and build anti-sigill preload library to catch and self-heal SIGILL crashes
 if [[ "$TARGET_ARCH" == "v4" ]]; then
+  # The v3 base image omits v4 from pacman's auto architecture list.
+  sed -i -E '/^Architecture[[:space:]]*=/s/$/ x86_64_v4/' /etc/pacman.conf
+
   echo "Setting up AVX-512 emulation safeguards for v4 container..."
   # Install Intel SDE from chaotic-aur or qemu-user as fallback
   pacman -S --noconfirm --needed intel-sde 2>/dev/null || pacman -S --noconfirm --needed qemu-user 2>/dev/null || true
