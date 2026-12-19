@@ -17,7 +17,7 @@ fi
 
 pacman -Syu --noconfirm --needed \
   git subversion mercurial sudo rsync github-cli fakeroot binutils \
-  pacman-contrib paru curl awk tar jq rustup cmake clang perl \
+  pacman-contrib paru curl awk tar zip unzip jq rustup cmake clang perl \
   python-build python-installer python-wheel python-setuptools lito
 
 id builder >/dev/null 2>&1 || useradd -m builder
