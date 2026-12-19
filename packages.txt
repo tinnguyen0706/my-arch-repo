@@ -34,5 +34,4 @@ local:hollow-knight-cursor-theme
 local:net-merge
 local:rea-agents
 local:oh-my-pi
-local:headroom-ai
 local:omp-plugin-caveman
