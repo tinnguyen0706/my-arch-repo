@@ -56,14 +56,6 @@ if [[ "$NEEDS_BUILD" == "false" ]]; then
 else
   BUILD_LOG="/tmp/build-${PKG}-${TARGET_ARCH}.log"
   BUILD_DIR="$GITHUB_WORKSPACE/$PKG"
-  # Keep the synced AUR recipe intact while applying the upstream lock fix.
-  if [[ "$PKG" == "waywallen" ]] && grep -qx 'pkgver=0.7.1' "$BUILD_DIR/PKGBUILD"; then
-    BUILD_DIR=$(mktemp -d) || exit 1
-    trap 'rm -rf -- "$BUILD_DIR"' EXIT
-    cp -a "$GITHUB_WORKSPACE/$PKG/." "$BUILD_DIR/" &&
-      patch --batch --fuzz=0 -d "$BUILD_DIR" -p1 < "$GITHUB_WORKSPACE/.github/scripts/waywallen-0.7.1-liffto.patch" &&
-      chown -R builder:builder "$BUILD_DIR" || exit 1
-  fi
   if [[ "$PKG" == "office-craft" ]]; then
     echo "Building meta-package $PKG with makepkg -d..."
     sudo -u builder bash -lc "cd '$GITHUB_WORKSPACE/$PKG' && makepkg -d --noconfirm" 2>&1 | tee "$BUILD_LOG" || true
