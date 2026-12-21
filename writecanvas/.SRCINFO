@@ -1,6 +1,6 @@
 pkgbase = writecanvas
 	pkgdesc = Cross-platform note-taking & inking app. Reads and writes Scrble-Ink-compatible PNG notes (sINK replay + paper chunks).
-	pkgver = 1.3.5
+	pkgver = 1.3.6
 	pkgrel = 1
 	url = https://github.com/ThanhNguyxnOrg/WriteCanvas
 	arch = x86_64
@@ -39,9 +39,9 @@ pkgbase = writecanvas
 	conflicts = writecanvas-bin
 	options = !strip
 	options = !debug
-	source = writecanvas-1.3.5.deb::https://github.com/ThanhNguyxnOrg/WriteCanvas/releases/download/v1.3.5/writecanvas_1.3.5_amd64.deb
-	source = LICENSE-1.3.5::https://raw.githubusercontent.com/ThanhNguyxnOrg/WriteCanvas/v1.3.5/LICENSE
-	sha256sums = f5cf8c705d17f5a5f7a80ebfa39e7fe9e62f3593b3c866d8853960537d8f8bdb
+	source = writecanvas-1.3.6.deb::https://github.com/ThanhNguyxnOrg/WriteCanvas/releases/download/v1.3.6/writecanvas_1.3.6_amd64.deb
+	source = LICENSE-1.3.6::https://raw.githubusercontent.com/ThanhNguyxnOrg/WriteCanvas/v1.3.6/LICENSE
+	sha256sums = 8ce3bde51a3ffd5e6672dd8677f9b17b021673662516e6644d7ccfa342c277da
 	sha256sums = cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 
 pkgname = writecanvas
