@@ -23,6 +23,7 @@ _toolchain() {
 
 prepare() {
     cd "tern-$pkgver"
+    sed -i 's/"-Zthreads=8"/"-Zthreads=1"/' Cargo.toml
     local toolchain
     toolchain=$(_toolchain)
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
@@ -40,7 +41,7 @@ build() {
         export CARGO_PROFILE_RELEASE_LTO=thin
         export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
     fi
-    cargo build --profile ci --locked --offline --target "$CARCH-unknown-linux-gnu" \
+    cargo build --jobs 2 --profile ci --locked --offline --target "$CARCH-unknown-linux-gnu" \
         -p tern --bin tern --no-default-features --features tern/luau-jit,tern/devtools
 }
 
