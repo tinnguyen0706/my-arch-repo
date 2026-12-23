@@ -35,3 +35,4 @@ local:net-merge
 local:rea-agents
 local:oh-my-pi
 local:omp-plugin-caveman
+local:stencil-tern

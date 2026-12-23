@@ -1,0 +1,78 @@
+pkgname=stencil-tern
+pkgver=1.0.2
+pkgrel=1
+pkgdesc='A Rust native workspace that will go anywhere you do.'
+arch=('x86_64')
+url="https://github.com/stencil-hq/tern"
+license=('MIT')
+depends=(
+    'glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb'
+    'vulkan-icd-loader' 'libglvnd' 'webkit2gtk-4.1' 'gsettings-desktop-schemas'
+    'hicolor-icon-theme' 'desktop-file-utils' 'xdg-utils' 'zsh'
+)
+makedepends=('rustup' 'cmake' 'git')
+conflicts=('tern' 'stencil-tern-bin')
+replaces=('stencil-tern-bin')
+options=('!strip' '!debug')
+source=("tern-$pkgver.tar.gz::https://github.com/stencil-hq/tern/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('f8bdac39bcaa1e7989d7bd96d0ac9b945a69d26c080442aacffc643ce785ec84')
+
+_toolchain() {
+    awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml
+}
+
+prepare() {
+    cd "tern-$pkgver"
+    local toolchain
+    toolchain=$(_toolchain)
+    rustup toolchain install "$toolchain" --profile minimal --no-self-update
+    RUSTUP_TOOLCHAIN="$toolchain" cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd "tern-$pkgver"
+    export RUSTUP_TOOLCHAIN="$(_toolchain)"
+    export TERN_VERSION="$pkgver" CARGO_INCREMENTAL=0
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C force-frame-pointers=yes"
+    export CFLAGS+=' -fno-lto'
+    export CXXFLAGS+=' -fno-lto'
+    if check_option lto y; then
+        export CARGO_PROFILE_RELEASE_LTO=thin
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+    fi
+    cargo build --profile ci --locked --offline --target "$CARCH-unknown-linux-gnu" \
+        -p tern --bin tern --no-default-features --features tern/luau-jit,tern/devtools
+}
+
+package() {
+    cd "tern-$pkgver"
+    local install_home="$srcdir/register-home" entry feature
+    local -a runner=()
+    if [[ ${PACKAGECARCH:-} == x86_64_v4 || ${RUSTFLAGS:-} == *x86-64-v4* ]]; then
+        local flags=" $(awk -F': ' '/^flags[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo) "
+        for feature in avx512f avx512bw avx512cd avx512dq avx512vl; do
+            if [[ $flags != *" $feature "* ]]; then
+                runner=(intel-sde -skx -follow_subprocess --)
+                break
+            fi
+        done
+    fi
+
+    install -Dm755 "target/$CARCH-unknown-linux-gnu/ci/tern" "$pkgdir/usr/bin/tern"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE THIRD-PARTY-NOTICES.txt
+    install -d "$install_home/data" "$pkgdir/usr/share"
+    env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
+        HOME="$install_home" XDG_DATA_HOME="$install_home/data" \
+        XDG_CONFIG_HOME="$install_home/config" XDG_STATE_HOME="$install_home/state" \
+        XDG_CACHE_HOME="$install_home/cache" "${runner[@]}" "$pkgdir/usr/bin/tern" register
+    cp -a "$install_home/data/"{applications,icons} "$pkgdir/usr/share/"
+    if [[ -d $install_home/data/mime/packages ]]; then
+        install -d "$pkgdir/usr/share/mime"
+        cp -a "$install_home/data/mime/packages" "$pkgdir/usr/share/mime/"
+    fi
+    rm -f "$pkgdir/usr/share/icons/hicolor/icon-theme.cache" \
+        "$pkgdir/usr/share/applications/"{mimeinfo,intent}.cache
+    for entry in "$pkgdir/usr/share/applications/"*.desktop; do
+        sed -i -E 's#^TryExec=.*#TryExec=/usr/bin/tern#; s#^Exec=("[^"]*"|[^ ]+)#Exec=/usr/bin/tern#' "$entry"
+    done
+}
