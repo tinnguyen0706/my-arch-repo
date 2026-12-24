@@ -1,5 +1,5 @@
 pkgname=stencil-tern
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc='A Rust native workspace that will go anywhere you do.'
 arch=('x86_64')
@@ -15,7 +15,9 @@ conflicts=('tern' 'stencil-tern-bin')
 replaces=('stencil-tern-bin')
 options=('!strip' '!debug' '!lto')
 source=("tern-$pkgver.tar.gz::https://github.com/stencil-hq/tern/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('f8bdac39bcaa1e7989d7bd96d0ac9b945a69d26c080442aacffc643ce785ec84')
+sha256sums=(
+  '7ba0cf9bea21c5ef3439efaf7b4e3705f0ce56f0bcef4f3b05464a956dd37d17'
+)
 
 _toolchain() {
     awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml
