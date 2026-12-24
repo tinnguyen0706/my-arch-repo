@@ -95,7 +95,7 @@ package() {
   ln -s pam_gaze.so "$pkgdir/usr/lib/security/pam_gaze_grosshack.so"
 
   # Systemd unit & configuration
-  install -Dm644 "packaging/config/gazed.service" "$pkgdir/usr/lib/systemd/system/gazed.service"
+  install -Dm644 "packaging/systemd/gazed.service" "$pkgdir/usr/lib/systemd/system/gazed.service"
   install -Dm644 "packaging/config/config.toml" "$pkgdir/etc/gaze/config.toml"
   install -Dm644 "packaging/config/com.gundulabs.Gaze.conf" "$pkgdir/etc/dbus-1/system.d/com.gundulabs.Gaze.conf"
   install -Dm644 "packaging/config/com.gundulabs.gaze.policy" "$pkgdir/usr/share/polkit-1/actions/com.gundulabs.gaze.policy"
