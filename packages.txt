@@ -14,6 +14,7 @@ osu-mime
 osu-lazer-bin
 zapret2
 elyprismlauncher
+morphe-desktop
 
 #####
 # Meta packages (Generic 'any')
