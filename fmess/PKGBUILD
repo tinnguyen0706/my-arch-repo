@@ -1,7 +1,7 @@
 # Maintainer: Toan Ho <toanbku@gmail.com> (updated to 0.1.35)
 
 pkgname=fmess
-pkgver=0.1.43
+pkgver=0.1.44
 pkgrel=1
 pkgdesc="Unofficial desktop app for Messenger on the web"
 arch=('x86_64')
@@ -33,7 +33,7 @@ source=(
   "fmess.desktop"
 )
 sha256sums=(
-  'f7b0d7bf34feef9007131ed464fa9d19c320699da9250f535de670b2162e0e84'
+  '3563404f3e65dd7db44cc314cc0ed90ef81b51372a161964253bca05ff776fdb'
   '73da2ed351ea6c98d20542a203d761dab2204886a066e89b8c2132d63458ef8e'
 )
 
