@@ -1,7 +1,7 @@
 pkgbase = stencil-tern
 	pkgdesc = A Rust native workspace that will go anywhere you do.
 	pkgver = 1.0.5
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/stencil-hq/tern
 	arch = x86_64
 	license = MIT

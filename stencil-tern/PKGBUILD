@@ -1,6 +1,6 @@
 pkgname=stencil-tern
 pkgver=1.0.5
-pkgrel=1
+pkgrel=2
 pkgdesc='A Rust native workspace that will go anywhere you do.'
 arch=('x86_64')
 url="https://github.com/stencil-hq/tern"
@@ -34,8 +34,14 @@ prepare() {
 
 build() {
     cd "tern-$pkgver"
+    local commit
+    commit=$(git get-tar-commit-id < <(gzip -dc "$srcdir/tern-$pkgver.tar.gz"))
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || {
+        error 'Invalid or missing upstream commit metadata in source archive'
+        return 1
+    }
     export RUSTUP_TOOLCHAIN="$(_toolchain)"
-    export TERN_VERSION="$pkgver" CARGO_INCREMENTAL=0
+    export TERN_VERSION="$pkgver" TERN_BUILD_COMMIT="$commit" CARGO_INCREMENTAL=0
     export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C force-frame-pointers=yes"
     export CFLAGS+=' -fno-lto'
     export CXXFLAGS+=' -fno-lto'
