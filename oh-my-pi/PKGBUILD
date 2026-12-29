@@ -1,5 +1,5 @@
 pkgname=oh-my-pi
-pkgver=19.8.16
+pkgver=19.9.0
 pkgrel=1
 pkgdesc="⌥ Coding agent with the IDE wired in. Built by Stencil Labs."
 arch=('x86_64')
@@ -23,7 +23,7 @@ conflicts=('omp' 'oh-my-pi-bin' 'oh-my-pi-git')
 options=('!strip' '!debug')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/can1357/oh-my-pi/archive/v$pkgver.tar.gz")
 sha256sums=(
-  '7d4f95af0c67e091f79b54f21fc8d73371edaf8b813a682c8222f4cf27f75965'
+  '53c05fcd58c435d850fbdd21cb992948586b262b290bfe44cd425722348e6879'
 )
 
 _run_target() {
