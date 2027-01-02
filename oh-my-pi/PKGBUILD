@@ -1,6 +1,7 @@
 pkgname=oh-my-pi
 pkgver=19.9.2
-pkgrel=1
+pkgrel=2
+_manual_update=true
 pkgdesc="⌥ Coding agent with the IDE wired in. Built by Stencil Labs."
 arch=('x86_64')
 url="https://github.com/can1357/oh-my-pi"
@@ -21,9 +22,13 @@ optdepends=(
 provides=('omp')
 conflicts=('omp' 'oh-my-pi-bin' 'oh-my-pi-git')
 options=('!strip' '!debug')
-source=("$pkgname-$pkgver.tar.gz::https://github.com/can1357/oh-my-pi/archive/v$pkgver.tar.gz")
+source=(
+    "$pkgname-$pkgver.tar.gz::https://github.com/can1357/oh-my-pi/archive/v$pkgver.tar.gz"
+    '0001-foreground-context.patch'
+)
 sha256sums=(
-  'a3fd6140e986dc7de7eb252a3221cfedc38a69b500fb78ba193c71a84b29ef68'
+    'a3fd6140e986dc7de7eb252a3221cfedc38a69b500fb78ba193c71a84b29ef68'
+    '933b9b81941c7772b4acd56fc5c907b56baacff4bd5cac4ecb582f2b713c7fab'
 )
 
 _run_target() {
@@ -42,6 +47,7 @@ _run_target() {
 
 prepare() {
     cd "$pkgname-$pkgver"
+    patch --batch --forward --fuzz=0 -Np1 -i "$srcdir/0001-foreground-context.patch"
     local toolchain
     toolchain=$(awk -F'"' '/^channel = / { print $2; exit }' rust-toolchain.toml)
     rustup toolchain install "$toolchain" --profile minimal --no-self-update

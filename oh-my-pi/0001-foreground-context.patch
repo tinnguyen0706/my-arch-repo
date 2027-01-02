@@ -1,0 +1,1339 @@
+From e00268214ac6e2eb1803e3cfb8f0d48bf0b94086 Mon Sep 17 00:00:00 2001
+From: tinhiem <nguyentrongtin2807@gmail.com>
+Date: Sat, 2 Jan 2027 17:59:04 +0700
+Subject: [PATCH] feat(extensions): resolve foreground context budgets before
+ compaction
+
+---
+ docs/extensions.md                            |   5 +
+ .../ai/src/auth-gateway/caller-options.ts     |   1 +
+ packages/ai/src/stream.ts                     |   2 +-
+ packages/ai/src/types.ts                      |   2 +
+ packages/ai/test/auth-gateway-clients.test.ts |  14 ++
+ packages/coding-agent/CHANGELOG.md            |   4 +
+ .../coding-agent/src/config/model-registry.ts |   5 +
+ .../src/extensibility/extensions/runner.ts    |  38 ++++
+ .../src/extensibility/extensions/types.ts     |  25 +++
+ packages/coding-agent/src/sdk.ts              |   3 +-
+ .../coding-agent/src/session/agent-session.ts | 146 +++++++++++--
+ .../coding-agent/src/session/context-usage.ts |   3 +-
+ .../coding-agent/src/session/context-view.ts  |   2 +-
+ .../src/session/prompt-context.ts             |  96 +++++++++
+ .../src/session/session-maintenance.ts        |  57 ++---
+ .../coding-agent/src/session/turn-recovery.ts |   7 +-
+ .../test/prompt-context-session.test.ts       | 198 ++++++++++++++++++
+ .../coding-agent/test/prompt-context.test.ts  |  63 ++++++
+ 18 files changed, 624 insertions(+), 47 deletions(-)
+ create mode 100644 packages/coding-agent/src/session/prompt-context.ts
+ create mode 100644 packages/coding-agent/test/prompt-context-session.test.ts
+ create mode 100644 packages/coding-agent/test/prompt-context.test.ts
+
+diff --git a/docs/extensions.md b/docs/extensions.md
+index ac8609f8ab5e10f974af2b639f006a8c8fc619f0..fa2c7e7f868094ca8bfb6365af9058bfe3e8973c 100644
+--- a/docs/extensions.md
++++ b/docs/extensions.md
+@@ -737,6 +737,7 @@ Cancellation stops the host from waiting but cannot stop extension code or undo
+ ### Prompt and turn lifecycle
+ 
+ - `input`
++- `before_prompt_context`
+ - `before_agent_start`
+ - `before_provider_request` — receives `{ payload }`; return the replacement payload itself (not `{ payload }`). Handlers chain. Provider transports must invoke `onPayload`; `devin-agent` does not.
+ - `after_provider_response` — notification before response-body consumption: `{ status, headers, requestId?, metadata?, credentialId? }`. When known, `credentialId` identifies the stored credential that signed the request. Provider request/response handlers receive the model used for that request in `ctx.model`.
+@@ -760,6 +761,10 @@ pi.on("assistant_message", event => ({
+ }));
+ ```
+ 
++`before_prompt_context` resolves the foreground run's capacity before usage preflight and pre-prompt compaction. It receives `{ model, context, options, promptId, reason, signal }`; `reason` is `"prompt"` or `"continuation"`. Return `{ contextWindow, route?, cleanup? }` or nothing. The first result wins; `contextWindow` must be a positive integer. An explicit model context-window override remains a cap. The host releases a result's reservations with `cleanup` when the run settles, is cancelled, or becomes stale. A handler must respect `signal`; a late result is cleaned up rather than published.
++
++The opaque `route` is passed as `promptContextRoute` only to foreground provider streams, including tool steps and queued messages consumed by that run. A new independent prompt or continuation resolves a new route. The preview can differ from the actual request after prompt preparation, compaction, or queued input. The provider must validate actual capabilities and capacity on every dispatch, including output reserve, and fail closed when its route cannot serve the request. Do not pass the route to side turns, maintenance, or cache warming. Without a result, the model's normal static window and routing apply.
++
+ `before_agent_start` prepares policy for an ordinary prompt and for each steering or follow-up batch containing user work when that batch is actually dequeued (`reason: "prompt"`). It is not an enqueue notification: a live batch can fire it without another `agent_start`. Queue peeks, provider retries, tool-only iterations, and synthetic-only queued continuations do not fire it. Explicit synthetic prompts retain their ordinary prompt lifecycle. Reviving a parked subagent (for a wake, a message, or just to focus it) fires it once after `session_start` with `reason: "revive"`, an empty `prompt`, and its result discarded, so an extension can register again what it registered at the subagent's first prompt; handlers doing per-prompt work (recall, classification, logging) should return early for `reason: "revive"`, since the revive waits on them. Wake turns are agent-initiated and do not fire it, while a later ordinary prompt runs it as usual.
+ 
+ For queued batches, `prompt` contains the already-transformed text of every selected user message, joined with two newlines between messages; text blocks within a message are concatenated. `images` contains their already-normalized images in delivery order. Hidden agent-attributed companions are excluded from these event inputs but remain in the delivered batch. Input hooks, commands, templates, and original attachment preprocessing are not rerun.
+diff --git a/packages/ai/src/auth-gateway/caller-options.ts b/packages/ai/src/auth-gateway/caller-options.ts
+index 907aaef142605fcfbe8618166aa57475072ab43c..4f0a24fed6e2520242e90259b038709aa97466b9 100644
+--- a/packages/ai/src/auth-gateway/caller-options.ts
++++ b/packages/ai/src/auth-gateway/caller-options.ts
+@@ -91,6 +91,7 @@ const OPTION_TIERS = {
+ 	cwd: "server",
+ 	providerOptions: "server",
+ 	providerSessionState: "server",
++	promptContextRoute: "server",
+ 	thinkingCapabilityDbPath: "server",
+ 	providerRetryWait: "server",
+ 	onDiscardedAttempt: "server",
+diff --git a/packages/ai/src/stream.ts b/packages/ai/src/stream.ts
+index 5a7f17e0896d6812e4e70beefc09707ac1ff4e8c..269e293e3a2d0a98c290035579c4f6a1701f9b75 100644
+--- a/packages/ai/src/stream.ts
++++ b/packages/ai/src/stream.ts
+@@ -1641,7 +1641,7 @@ function mapGoogleGenerateContentOptions<TApi extends "google-generative-ai" | "
+ 	});
+ }
+ 
+-function mapOptionsForApi<TApi extends Api>(
++export function mapOptionsForApi<TApi extends Api>(
+ 	model: Model<TApi>,
+ 	rawOptions?: SimpleStreamOptions,
+ 	apiKey?: string,
+diff --git a/packages/ai/src/types.ts b/packages/ai/src/types.ts
+index 4aac81412a85ee1decf8359e81ad31b3cd7f88cb..44b7b58b0dce2d8fa105145dadf70bc887065f54 100644
+--- a/packages/ai/src/types.ts
++++ b/packages/ai/src/types.ts
+@@ -1139,6 +1139,8 @@ export type ReasoningSummary = "auto" | "concise" | "detailed";
+ 
+ // Unified options with reasoning passed to streamSimple() and completeSimple()
+ export interface SimpleStreamOptions extends Omit<StreamOptions, "apiKey"> {
++	/** Host-only foreground route from before_prompt_context; never serialize into a provider payload. */
++	promptContextRoute?: unknown;
+ 	/**
+ 	 * API key for the request: either a static bearer string, or an
+ 	 * {@link ApiKeyResolver} that mints/rotates the key across the central
+diff --git a/packages/ai/test/auth-gateway-clients.test.ts b/packages/ai/test/auth-gateway-clients.test.ts
+index e0f7a31a4a336af7f2d9e7983824cd19b07726db..7371620aa994febdc4729563d2a1ea28fc4d9f1c 100644
+--- a/packages/ai/test/auth-gateway-clients.test.ts
++++ b/packages/ai/test/auth-gateway-clients.test.ts
+@@ -233,6 +233,20 @@ describe("auth-gateway scoped clients", () => {
+ 		expect(granted.calls[0]?.options?.textVerbosity).toBe(textVerbosity);
+ 	});
+ 
++	it("keeps foreground route tokens local when using pi-native", async () => {
++		const granted = createMockModel({ provider: "mock", id: "granted", handler: { content: ["ok"] } });
++		const { url } = await boot([granted], [CI_CLIENT]);
++		const route: { owner?: unknown } = {};
++		route.owner = route;
++		const result = await streamPiNative(
++			{ ...granted, baseUrl: url },
++			{ messages: [{ role: "user", content: "hi", timestamp: 1 }] },
++			{ apiKey: GATEWAY_TOKEN, promptContextRoute: route },
++		).result();
++		expect(result.stopReason).toBe("stop");
++		expect(granted.calls[0]?.options?.promptContextRoute).toBeUndefined();
++	});
++
+ 	it("keeps a scoped caller's model options on /v1/pi/stream and drops its attribution and billing options", async () => {
+ 		const granted = createMockModel({ provider: "mock", id: "granted", handler: { content: ["ok"] } });
+ 		await boot([granted], [CI_CLIENT]);
+diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
+index bb2fc290002181610e169e6218d5252153dc7fa6..5eb9787571ead9f5d5ff42526d76139b2035d911 100644
+--- a/packages/coding-agent/CHANGELOG.md
++++ b/packages/coding-agent/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- Extensions can resolve a foreground prompt's context window and provider route before compaction with `before_prompt_context`.
++
+ ## [19.9.2] - 2027-01-01
+ 
+ ### Added
+diff --git a/packages/coding-agent/src/config/model-registry.ts b/packages/coding-agent/src/config/model-registry.ts
+index bb5bfe0aa080ce02dbfb146fcddb4ff689df1c59..a12a9130d2148ab7204e4368654356aa2da7e4ba 100644
+--- a/packages/coding-agent/src/config/model-registry.ts
++++ b/packages/coding-agent/src/config/model-registry.ts
+@@ -5005,6 +5005,11 @@ export class ModelRegistry {
+ 	 * widens it; undefined when no larger window exists or an explicit
+ 	 * `contextWindow` override pins it.
+ 	 */
++	/** Whether a user-configured model override pins this window. */
++	hasExplicitContextWindow(model: Model<Api>): boolean {
++		return this.#resolveLiveModelOverride(model)?.contextWindow !== undefined;
++	}
++
+ 	contextWindowTiers(model: { provider: string; id: string }): ContextWindowTiers | undefined {
+ 		// Tiers are recorded as the provider's rows compose; compose them first.
+ 		this.#modelsForProviderLookup(model.provider);
+diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
+index ba3b861049632aea7bcc8ef68382f6c723ceec07..2535ce9bc4b7e6adce29c01b2f1d6ee961565689 100644
+--- a/packages/coding-agent/src/extensibility/extensions/runner.ts
++++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
+@@ -76,6 +76,8 @@ import type {
+ 	BeforeAgentStartEventResult,
+ 	BeforeProviderRequestEvent,
+ 	BeforeProviderRequestEventResult,
++	BeforePromptContextEvent,
++	BeforePromptContextEventResult,
+ 	BeforeSubagentSpawnEvent,
+ 	BeforeSubagentSpawnEventResult,
+ 	CompactOptions,
+@@ -515,6 +517,7 @@ type RunnerEmitEvent = Exclude<
+ 	| BeforeProviderRequestEvent
+ 	| AfterProviderResponseEvent
+ 	| BeforeAgentStartEvent
++	| BeforePromptContextEvent
+ 	| ResourcesDiscoverEvent
+ 	| InputEvent
+ >;
+@@ -3305,6 +3308,41 @@ export class ExtensionRunner {
+ 		}
+ 	}
+ 
++	async emitBeforePromptContext(event: BeforePromptContextEvent): Promise<BeforePromptContextEventResult | undefined> {
++		if (!this.hasHandlers("before_prompt_context")) return undefined;
++		const ctx = this.createContext(event.model);
++		for (const ext of this.extensions) {
++			for (const handler of ext.handlers.get("before_prompt_context") ?? []) {
++				const signal = AbortSignal.any([event.signal, AbortSignal.timeout(extensionHandlerTimeoutMs)]);
++				const result = await this.#runHandlerWithTimeout(
++					async (_event, handlerContext) => {
++						const value = await handler(
++							{ ...event, signal, options: { ...event.options, signal } },
++							handlerContext,
++						) as BeforePromptContextEventResult | undefined;
++						if (signal.aborted) {
++							await value?.cleanup?.();
++							return undefined;
++						}
++						return value;
++					},
++					event,
++					ctx,
++					ext,
++					extensionHandlerTimeoutMs,
++					(_kind, message) => { throw new Error(`before_prompt_context: ${message}`); },
++					signal,
++				);
++				if (signal.aborted) {
++					await result?.cleanup?.();
++					signal.throwIfAborted();
++				}
++				if (result !== undefined) return result;
++			}
++		}
++		return undefined;
++	}
++
+ 	async emitBeforeAgentStart(
+ 		prompt: string,
+ 		images: ImageContent[] | undefined,
+diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
+index a19a6cac999f4c661b6b7bba6a7d4ffdfd05e384..5065020d6d4f40df7e16e6c76d2d7c0ad7feb58e 100644
+--- a/packages/coding-agent/src/extensibility/extensions/types.ts
++++ b/packages/coding-agent/src/extensibility/extensions/types.ts
+@@ -1491,6 +1491,26 @@ export interface AfterProviderResponseEvent extends ProviderResponseMetadata {
+ 	type: "after_provider_response";
+ }
+ 
++/** Resolves the capacity and opaque route for one foreground run. */
++export interface BeforePromptContextEvent {
++	type: "before_prompt_context";
++	model: Model;
++	context: Context;
++	options: SimpleStreamOptions;
++	promptId: string;
++	reason: "prompt" | "continuation";
++	signal: AbortSignal;
++	/** Update the serving route's window while this foreground run remains current. */
++	updateContextWindow?: (contextWindow: number) => void;
++}
++
++export interface BeforePromptContextEventResult {
++	contextWindow: number;
++	route?: unknown;
++	/** Release owned reservations. The host calls this at most once, including for stale results. */
++	cleanup?: () => void | Promise<void>;
++}
++
+ /**
+  * Fired before an ordinary prompt or an actually dequeued user-containing batch reaches the provider
+  * (`reason: "prompt"`), and once with an empty `prompt` when a parked subagent is revived
+@@ -2016,6 +2036,7 @@ export type ExtensionEvent =
+ 	| BeforeProviderRequestEvent
+ 	| AfterProviderResponseEvent
+ 	| BeforeAgentStartEvent
++	| BeforePromptContextEvent
+ 	| BeforeSubagentSpawnEvent
+ 	| AgentStartEvent
+ 	| AgentEndEvent
+@@ -2302,6 +2323,10 @@ export interface ExtensionAPI {
+ 	): void;
+ 	on(event: "after_provider_response", handler: ExtensionHandler<AfterProviderResponseEvent>): void;
+ 	on(event: "before_agent_start", handler: ExtensionHandler<BeforeAgentStartEvent, BeforeAgentStartEventResult>): void;
++	on(
++		event: "before_prompt_context",
++		handler: ExtensionHandler<BeforePromptContextEvent, BeforePromptContextEventResult>,
++	): void;
+ 	on(
+ 		event: "before_subagent_spawn",
+ 		handler: ExtensionHandler<BeforeSubagentSpawnEvent, BeforeSubagentSpawnEventResult>,
+diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
+index c7004bf8c27da1a8f6af164d185ae6ff314e4318..5012317dc5bfdff6f9cd291a1356010f1f6734ae 100644
+--- a/packages/coding-agent/src/sdk.ts
++++ b/packages/coding-agent/src/sdk.ts
+@@ -5819,7 +5819,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 							strategy: () => cfgProvidersCacheWarmingStrategy.get(settings),
+ 							thresholdTokens: model =>
+ 								resolveBridgeCompactionThreshold(
+-									model.contextWindow ?? 0,
++									model === session.model ? session.effectiveContextWindow : (model.contextWindow ?? 0),
+ 									cfgProvidersCacheWarmingCompactPercent.get(settings),
+ 									cfgProvidersCacheWarmingCompactTokens.get(settings),
+ 								),
+@@ -5923,6 +5923,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				const send = () =>
+ 					conversationStreamFn(streamModel, requestContext, {
+ 						...merged,
++						promptContextRoute: session.promptContextRoute(streamModel),
+ 						...request.instrument(merged),
+ 						...(fallbackCreditRedemption !== undefined ? { fallbackCreditRedemption } : {}),
+ 						onPayload: (payload, payloadModel, signal) => {
+diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
+index 270c1f3e76cc5f242c82787ce3517073bb9ef348..a181e9a35bca72651b36414102c7163f23d1d86a 100644
+--- a/packages/coding-agent/src/session/agent-session.ts
++++ b/packages/coding-agent/src/session/agent-session.ts
+@@ -208,6 +208,7 @@ import { combine, type SettingsScope } from "../config/registry";
+ import { type Settings, withActiveSettings } from "../config/settings";
+ import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
+ import { RequestMonitor } from "./request-trace";
++import { PromptContextRuntime } from "./prompt-context";
+ import { releaseAgentHandles } from "../eval/agent-bridge";
+ import { releaseCompletionHandles } from "../eval/completion-bridge";
+ import { releaseJudgmentBatches } from "../eval/judgment-batch-bridge";
+@@ -1857,6 +1858,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	#moveJobsHeld = false;
+ 	#usagePreflightReadyForNextModelCall = false;
+ 	#usagePreflightReadyModel: Model | undefined;
++	readonly #promptContext = new PromptContextRuntime();
+ 	#detachUsageBeforeQueueDequeue: (() => void) | undefined;
+ 	#detachUsageBeforeModelCall: (() => void) | undefined;
+ 	/** Claude account lane (`cred:<id>`/`key:<hash>`) that served the latest Anthropic request. */
+@@ -3256,6 +3258,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			modelRegistry: this.#modelRegistry,
+ 			configWarnings: this.configWarnings,
+ 			model: () => this.model,
++			effectiveContextWindow: () => this.effectiveContextWindow,
+ 			contextFitsModel: (model, excludedMessage) => this.#maintenance.contextFitsModel(model, excludedMessage),
+ 			textOutput: () => this.#textOutput,
+ 			thinkingLevel: () => this.thinkingLevel,
+@@ -3999,6 +4002,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			providerSessionState: this.#providerSessionState,
+ 			preferWebsockets: model => resolveWebsocketPreference(this.settings, model),
+ 			model: () => this.model,
++			effectiveContextWindow: model => {
++				const active = this.model;
++				return model && active && model.provider === active.provider && model.id === active.id && model.api === active.api
++					? this.effectiveContextWindow
++					: (model?.contextWindow ?? 0);
++			},
+ 			thinkingLevel: () => this.thinkingLevel,
+ 			isDisposed: () => this.#isDisposed,
+ 			modelFallbackDisabled: () => this.#disableModelFallback,
+@@ -6835,7 +6844,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 					msg.provider === model.provider &&
+ 					msg.model === model.id &&
+ 					(msg.stopReason === "length" ||
+-						(msg.stopReason === "error" && AIError.isContextOverflow(msg, model.contextWindow ?? 0)));
++						(msg.stopReason === "error" && AIError.isContextOverflow(msg, this.effectiveContextWindow)));
+ 				const speculationCompletion = requiresSpeculativeRecovery ? skippedSpeculationCompletion : undefined;
+ 				if (speculationCompletion) {
+ 					const promptSequence = this.#promptSequence;
+@@ -6919,7 +6928,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			if (activeGoal) {
+ 				// Payload rejections and overflows the chain may take get a pre-compaction chain consult; checkCompaction()'s overflow path commits a remedy before returning (#9235).
+ 				if (
+-					(AIError.isPayloadRejection(msg) || AIError.isContextOverflow(msg, this.model?.contextWindow ?? 0)) &&
++					(AIError.isPayloadRejection(msg) || AIError.isContextOverflow(msg, this.effectiveContextWindow)) &&
+ 					this.#recovery.isHardErrorFallbackEligible(msg)
+ 				) {
+ 					const didRetry = await this.#recovery.handleRetryableError(msg, { hardErrorFallback: true });
+@@ -6939,7 +6948,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 						compactionResult.automaticContinuationBlocked &&
+ 						(AIError.isPayloadRejection(msg) ||
+ 							msg.errorRequiresCompaction === true ||
+-							!AIError.isContextOverflow(msg, this.model?.contextWindow ?? 0))
++							!AIError.isContextOverflow(msg, this.effectiveContextWindow))
+ 					) {
+ 						await this.#recovery.persistTerminalEmptyErrorTurn(msg);
+ 					}
+@@ -7052,7 +7061,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 				this.#prunedTerminalFailure = msg;
+ 				this.#recovery.removeAssistantMessageFromActiveContext(msg);
+ 			} else if (
+-				!AIError.isContextOverflow(msg, this.model?.contextWindow ?? 0) ||
++				!AIError.isContextOverflow(msg, this.effectiveContextWindow) ||
+ 				// Compaction never runs for it, so overflow wording on it gets no continuation either.
+ 				AIError.isSignedContentRejection(this.model?.api, msg)
+ 			) {
+@@ -7247,6 +7256,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		coalescedSources: Set<string>,
+ 		onStart?: () => void,
+ 	): Promise<AgentContinueOutcome> {
++		const promptContextId = Bun.randomUUIDv7();
+ 		try {
+ 			// During an automatic-retry saga the primary model's selector cooldown
+ 			// can expire while a chain-tail fallback is still mid-backoff. Restoring
+@@ -7276,6 +7286,26 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			// maintenance first: a user submission's pass previewed by the composer
+ 			// chip (model switch, cold resume), then the window check.
+ 			const queuedOnly = request.options.queuedOnly === true;
++			if (this.agent.state.isStreaming) {
++				await this.agent.waitForIdle();
++				await this.#drainInFlightEventHandlers();
++				if (signal.aborted || this.#isDisposed || this.#abortInProgress) {
++					return { status: "skipped", reason: "session-unavailable" };
++				}
++				if (request.options.generation !== undefined && this.#promptGeneration !== request.options.generation) {
++					return { status: "skipped", reason: "stale-generation" };
++				}
++				if (request.options.shouldContinue && !request.options.shouldContinue()) {
++					return { status: "skipped", reason: "should-continue-false" };
++				}
++			}
++			const queuedPreview = queuedOnly
++				? [...this.agent.peekSteeringQueue(), ...this.agent.peekFollowUpQueue()]
++				: [];
++			const contextModel = this.model;
++			if (!contextModel || !this.#promptContext.has(contextModel, this.sessionId)) {
++				await this.#resolvePromptContext(queuedPreview, "continuation", signal, promptContextId);
++			}
+ 			if (reverted || queuedOnly) {
+ 				const steering = this.agent.peekSteeringQueue();
+ 				const queued = !queuedOnly ? [] : steering.length > 0 ? steering : this.agent.peekFollowUpQueue();
+@@ -7293,6 +7323,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 					return { status: "skipped", reason: "session-unavailable" };
+ 				}
+ 			}
++			if (this.model !== contextModel) {
++				await this.#resolvePromptContext(queuedPreview, "continuation", signal, promptContextId);
++				const submission = queuedSubmissionQuery(queuedPreview);
++				await this.#maintenance.runPrePromptCompactionIfNeeded(queuedPreview, {
++					followupQuery: submission,
++					isUserTurn: submission !== undefined,
++				});
++			}
+ 			if (signal.aborted || this.#isDisposed || this.#abortInProgress) {
+ 				return { status: "skipped", reason: "session-unavailable" };
+ 			}
+@@ -7333,6 +7371,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 				stack: error instanceof Error ? error.stack : undefined,
+ 			});
+ 			return { status: "failed", error };
++		} finally {
++			await this.#promptContext.clearOwned(promptContextId);
+ 		}
+ 	}
+ 
+@@ -9090,6 +9130,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			if (notifyChange) this.#notifySessionChangeCallbacks();
+ 		}
+ 		const sid = this.#activeProviderSessionId(sessionId);
++		if (this.agent.sessionId !== sid) void this.#promptContext.clear(true);
+ 		// A fork continues the transcript under the new id; Persistent controls a rewritten
+ 		// history no longer anchors are dropped on the next request.
+ 		this.#persistentThinking?.rekey(this.agent.sessionId, sid);
+@@ -9201,6 +9242,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	beginDispose(): void {
+ 		this.#independentMoveWriter.assertWritable();
+ 		this.#isDisposed = true;
++		void this.#promptContext.clear(true);
+ 		this.#wakeInFlightDrainWaiters();
+ 		this.#wakeQueueDrainWaiters();
+ 		for (const dispose of this.#disposers.splice(0)) dispose();
+@@ -9643,6 +9685,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	freshSession(): FreshSessionResult | undefined {
+ 		if (this.isStreaming) return undefined;
+ 		const previousSessionId = this.sessionId;
++		void this.#promptContext.clear(true);
+ 		const closedProviderSessions = this.#providerSessionState.size;
+ 		this.#closeAllProviderSessions("fresh session");
+ 		this.#maintenance.cancelSpeculation();
+@@ -9699,6 +9742,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		//     re-deliver stale tool output into the cleared conversation
+ 		//     (mirrors newSession()).
+ 		this.#promptGeneration++;
++		await this.#promptContext.clear(true);
+ 		await this.#cancelPostPromptTasks();
+ 		this.#cancelOwnAsyncJobs();
+ 		this.#maintenance.cancelSpeculation();
+@@ -9784,6 +9828,57 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		return this.agent.state.model;
+ 	}
+ 
++	get effectiveContextWindow(): number {
++		const model = this.model;
++		if (!model) return 0;
++		const window = this.#promptContext.contextWindow(model, this.sessionId);
++		return this.#modelRegistry.hasExplicitContextWindow(model)
++			? Math.min(model.contextWindow ?? 0, window)
++			: window;
++	}
++
++	promptContextRoute(model: Model): unknown {
++		return this.#promptContext.route(model, this.sessionId);
++	}
++
++	async #resolvePromptContext(
++		pendingMessages: readonly AgentMessage[],
++		reason: "prompt" | "continuation",
++		signal: AbortSignal,
++		promptId: string,
++	): Promise<void> {
++		const runner = this.#extensionRunner;
++		const model = this.model;
++		if (!runner?.hasHandlers("before_prompt_context") || !model) {
++			await this.#promptContext.clear(true);
++			return;
++		}
++		const generation = this.#promptGeneration;
++		const sessionId = this.sessionId;
++		const converted = await this.convertMessagesToLlm([...this.messages, ...pendingMessages], signal, model);
++		const preview = await this.agent.buildSideRequestContext(converted, undefined, signal, model);
++		const context = { ...preview, messages: converted };
++		const options: SimpleStreamOptions = {
++			sessionId,
++			reasoning: this.agent.state.thinkingLevel,
++			disableReasoning: this.agent.state.disableReasoning,
++			signal,
++		};
++		const event = {
++			type: "before_prompt_context" as const,
++			model,
++			context,
++			options,
++			promptId,
++			reason,
++			signal,
++		};
++		await this.#promptContext.resolve(event, sessionId, value => runner.emitBeforePromptContext(value),
++			() => !signal.aborted && !this.#isDisposed && this.#promptGeneration === generation &&
++				this.sessionId === sessionId && this.model === model);
++		signal.throwIfAborted();
++	}
++
+ 	/**
+ 	 * On the first successful response from a lazy-load local model, re-probe its
+ 	 * runtime context window and fold the result into the live session model.
+@@ -12815,6 +12910,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		// deliberately do not claim it.
+ 		const generation = this.#promptGeneration;
+ 		this.#promptSequence++;
++		const promptContextId = Bun.randomUUIDv7();
+ 		const setupAbort = new AbortController();
+ 		this.#promptSetupAbortController = setupAbort;
+ 		try {
+@@ -12840,8 +12936,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 						() => this.#promptGeneration === generation,
+ 					)
+ 				: undefined;
++			let contextModel = this.model;
++			await this.#resolvePromptContext([...(options?.prependMessages ?? []), message], "prompt", setupAbort.signal, promptContextId);
+ 			if (!(await logger.time("prompt:usagePreflight", () => this.#runUsageAwarePreflightForNextModelCall())))
+ 				return false;
++			if (this.model !== contextModel) {
++				contextModel = this.model;
++				await this.#resolvePromptContext([...(options?.prependMessages ?? []), message], "prompt", setupAbort.signal, promptContextId);
++			}
+ 			// Flush any pending bash messages before the new prompt
+ 			await this.#bash.flushPending();
+ 			this.#eval.flushPending();
+@@ -13016,12 +13118,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			if (maintenanceMessages !== messages && previewToolCommandMountNotice?.notice) {
+ 				maintenanceMessages.splice(toolCommandMountNoticeIndex, 0, previewToolCommandMountNotice.notice);
+ 			}
+-			await logger.time("prompt:prePromptCompaction", () =>
+-				this.#maintenance.runPrePromptCompactionIfNeeded(maintenanceMessages, {
+-					followupQuery: isUserTurn ? expandedText : undefined,
+-					isUserTurn: isUserTurn && (message.role !== "user" || message.attribution !== "agent"),
+-				}),
+-			);
++			do {
++				if (this.model !== contextModel) {
++					contextModel = this.model;
++					await this.#resolvePromptContext(maintenanceMessages, "prompt", setupAbort.signal, promptContextId);
++				}
++				await logger.time("prompt:prePromptCompaction", () =>
++					this.#maintenance.runPrePromptCompactionIfNeeded(maintenanceMessages, {
++						followupQuery: isUserTurn ? expandedText : undefined,
++						isUserTurn: isUserTurn && (message.role !== "user" || message.attribution !== "agent"),
++					}),
++				);
++			} while (this.model !== contextModel && this.#promptGeneration === generation);
+ 			if (this.#promptGeneration !== generation) {
+ 				return false;
+ 			}
+@@ -13111,7 +13219,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 
+ 			const agentPromptOptions = options?.toolChoice ? { toolChoice: options.toolChoice } : undefined;
+ 			const nonMessageTokens = computeNonMessageTokens(this, this.agent.tokenizer, this.settings.revision);
+-			const contextWindow = this.model?.contextWindow ?? 0;
++			const contextWindow = this.effectiveContextWindow;
+ 			const breakdown = this.getContextBreakdown({ contextWindow, pendingMessages: messages });
+ 			const promptTokens =
+ 				breakdown?.usedTokens ??
+@@ -13163,6 +13271,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			}
+ 			return true;
+ 		} finally {
++			await this.#promptContext.clearOwned(promptContextId);
+ 			// The per-turn before_agent_start override lives only for this turn.
+ 			this.#tools.clearTurnSystemPromptOverride();
+ 			this.#usagePreflightReadyForNextModelCall = false;
+@@ -14228,12 +14337,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	): Promise<boolean> {
+ 		const inFlightEpoch = this.#beginInFlight();
+ 		const sessionGeneration = this.#sessionGeneration;
++		const promptContextId = Bun.randomUUIDv7();
+ 		const setupAbort = new AbortController();
+ 		this.#promptSetupAbortController = setupAbort;
+ 		let turnError: unknown;
+ 		let observation: TurnObservation | undefined;
+ 		try {
++			const contextModel = this.model;
++			await this.#resolvePromptContext([message], "continuation", setupAbort.signal, promptContextId);
+ 			if (!(await this.#runUsageAwarePreflightForNextModelCall())) return false;
++			if (this.model !== contextModel) {
++				await this.#resolvePromptContext([message], "continuation", setupAbort.signal, promptContextId);
++			}
+ 			const acceptTerminalEmptyStop = options?.acceptTerminalEmptyStop === true;
+ 			if (acceptTerminalEmptyStop) {
+ 				this.#resetPromptMaintenanceState();
+@@ -14270,6 +14385,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			turnError = error;
+ 			throw error;
+ 		} finally {
++			await this.#promptContext.clearOwned(promptContextId);
+ 			// The per-turn before_agent_start override lives only for this turn.
+ 			this.#tools.clearTurnSystemPromptOverride();
+ 			this.#usagePreflightReadyForNextModelCall = false;
+@@ -15917,6 +16033,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			for (const controller of this.#commandAbortControllers) controller.abort(options?.reason);
+ 			this.#recovery.abortRetry();
+ 			this.#promptGeneration++;
++			void this.#promptContext.clear(true);
+ 			// Cancel any awaited pre-dispatch setup (e.g. Hindsight auto-recall) so the
+ 			// admitted submission unwinds now instead of at the recall timeout (#12668).
+ 			this.#promptSetupAbortController?.abort(options?.reason);
+@@ -17388,6 +17505,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		const currentModel = this.model;
+ 		if (!currentModel && !model) return;
+ 		const isChanging = !routedModelsAreEqual(currentModel, model);
++		if (isChanging) await this.#promptContext.clear(true);
+ 		// A transition to no model has already closed all provider sessions.
+ 		if (currentModel && model) {
+ 			// Reselecting the same routed model on the same transport keeps its provider sessions: their
+@@ -20086,11 +20204,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		contextWindow?: number;
+ 		pendingMessages?: AgentMessage[];
+ 	}): ContextUsageBreakdown | undefined {
+-		return this.#stats.getContextBreakdown(options);
++		return this.#stats.getContextBreakdown({ ...options, contextWindow: options?.contextWindow ?? this.effectiveContextWindow });
+ 	}
+ 
+ 	getContextUsage(options?: { contextWindow?: number }): ContextUsage | undefined {
+-		return this.#stats.getContextUsage(options);
++		return this.#stats.getContextUsage({ ...options, contextWindow: options?.contextWindow ?? this.effectiveContextWindow });
+ 	}
+ 
+ 	/**
+@@ -20099,7 +20217,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	 * a value computed mid-turn cannot persist after the turn ends/aborts.
+ 	 */
+ 	get contextUsageRevision(): number {
+-		return this.#stats.revision;
++		return this.#stats.revision + this.#promptContext.revision;
+ 	}
+ 
+ 	async fetchUsageReports(signal?: AbortSignal, background = false): Promise<UsageReport[] | null> {
+diff --git a/packages/coding-agent/src/session/context-usage.ts b/packages/coding-agent/src/session/context-usage.ts
+index 145440af7d348e740f9157c41dc1291edb1b1c84..d1ba2113a2b248b48d7d828dd5c9446f1712c6c0 100644
+--- a/packages/coding-agent/src/session/context-usage.ts
++++ b/packages/coding-agent/src/session/context-usage.ts
+@@ -33,6 +33,7 @@ export interface ContextSavingsEstimate {
+ /** Real sessions satisfy this view without wrapping or copying their state. */
+ export interface ContextUsageSession extends NonMessageTokenSource {
+ 	readonly model: Model | undefined;
++	readonly effectiveContextWindow?: number;
+ 	readonly agent: {
+ 		readonly tokenizer: Tokenizer;
+ 		readonly state?: { readonly tools?: readonly ContextTool[] };
+@@ -551,7 +552,7 @@ export function computeNonMessageBreakdown(
+ export function computeContextBreakdown(session: ContextUsageSession, options: ContextUsageOptions): ContextBreakdown {
+ 	const model = session.model;
+ 	const tokenizer = session.agent.tokenizer;
+-	const contextWindow = model?.contextWindow ?? 0;
++	const contextWindow = session.effectiveContextWindow ?? model?.contextWindow ?? 0;
+ 
+ 	const breakdown = typeof session.getContextBreakdown === "function" ? session.getContextBreakdown() : undefined;
+ 
+diff --git a/packages/coding-agent/src/session/context-view.ts b/packages/coding-agent/src/session/context-view.ts
+index d9c493f6909d51cde4bb7c3f1ef12b773651da78..67d8999a4f496ba60164e092212261dec30e0e37 100644
+--- a/packages/coding-agent/src/session/context-view.ts
++++ b/packages/coding-agent/src/session/context-view.ts
+@@ -452,7 +452,7 @@ export function buildSessionContextView(
+ 
+ /** The numbers of the `/context` Overview, without its entries. Undefined when the context window is unknown. */
+ export function computeSessionContextCategories(session: AgentSession): ContextCategoryBreakdown | undefined {
+-	const contextWindow = session.model?.contextWindow;
++	const contextWindow = session.effectiveContextWindow;
+ 	if (!contextWindow) return undefined;
+ 	const { breakdown, categories } = buildSessionContextView(session);
+ 	const { usedTokens, autoCompactBufferTokens, freeTokens, thresholdTokens } = breakdown;
+diff --git a/packages/coding-agent/src/session/prompt-context.ts b/packages/coding-agent/src/session/prompt-context.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d05bfdb76c9440a480349cf6bd3d15d8c6248b2e
+--- /dev/null
++++ b/packages/coding-agent/src/session/prompt-context.ts
+@@ -0,0 +1,96 @@
++import type { Model } from "@oh-my-pi/pi-ai";
++import { logger } from "@oh-my-pi/pi-utils";
++import type { BeforePromptContextEvent, BeforePromptContextEventResult } from "../extensibility/extensions/types";
++
++type OwnedPromptContext = {
++	model: Model;
++	sessionId: string;
++	promptId: string;
++	value: BeforePromptContextEventResult;
++};
++
++export class PromptContextRuntime {
++	#epoch = 0;
++	#active: OwnedPromptContext | undefined;
++	#budget: { model: Model; sessionId: string; contextWindow: number } | undefined;
++	revision = 0;
++
++	async resolve(
++		event: BeforePromptContextEvent,
++		sessionId: string,
++		resolver: (event: BeforePromptContextEvent) => Promise<BeforePromptContextEventResult | undefined>,
++		isCurrent: () => boolean,
++	): Promise<void> {
++		if (event.signal.aborted || !isCurrent()) return;
++		const release = this.clear(true);
++		const epoch = this.#epoch;
++		await release;
++		if (event.signal.aborted || !isCurrent()) return;
++		const value = await resolver({
++			...event,
++			updateContextWindow: contextWindow => {
++				if (event.signal.aborted || epoch !== this.#epoch || !isCurrent() ||
++					this.#active?.promptId !== event.promptId || !this.#matches(this.#active, event.model, sessionId) ||
++					!Number.isSafeInteger(contextWindow) || contextWindow <= 0 || !this.#budget ||
++					this.#budget.contextWindow === contextWindow) return;
++				this.#budget.contextWindow = contextWindow;
++				this.revision++;
++			},
++		});
++		if (!value) return;
++		if (event.signal.aborted || epoch !== this.#epoch || !isCurrent()) {
++			await this.#release(value);
++			return;
++		}
++		if (!Number.isSafeInteger(value.contextWindow) || value.contextWindow <= 0) {
++			await this.#release(value);
++			throw new Error("before_prompt_context must return a positive integer contextWindow");
++		}
++		const owned = { model: event.model, sessionId, promptId: event.promptId, value };
++		this.#active = owned;
++		this.#budget = { model: event.model, sessionId, contextWindow: value.contextWindow };
++		this.revision++;
++	}
++
++	has(model: Model, sessionId: string): boolean {
++		return this.#matches(this.#active, model, sessionId);
++	}
++
++	route(model: Model, sessionId: string): unknown {
++		return this.#matches(this.#active, model, sessionId) ? this.#active?.value.route : undefined;
++	}
++
++	contextWindow(model: Model, sessionId: string): number {
++		return this.#matches(this.#budget, model, sessionId)
++			? this.#budget!.contextWindow
++			: (model.contextWindow ?? 0);
++	}
++
++	clearOwned(promptId: string): Promise<void> {
++		return this.#active?.promptId === promptId ? this.clear() : Promise.resolve();
++	}
++
++	clear(resetBudget = false): Promise<void> {
++		this.#epoch++;
++		const active = this.#active;
++		this.#active = undefined;
++		if (resetBudget && this.#budget) {
++			this.#budget = undefined;
++			this.revision++;
++		}
++		return active ? this.#release(active.value) : Promise.resolve();
++	}
++
++	#matches(owned: { model: Model; sessionId: string } | undefined, model: Model, sessionId: string): boolean {
++		return owned !== undefined && owned.model.provider === model.provider && owned.model.id === model.id &&
++			owned.model.api === model.api && owned.sessionId === sessionId;
++	}
++
++	async #release(value: BeforePromptContextEventResult): Promise<void> {
++		try {
++			await value.cleanup?.();
++		} catch (error) {
++			logger.warn("Prompt context cleanup failed", { error: String(error) });
++		}
++	}
++}
+diff --git a/packages/coding-agent/src/session/session-maintenance.ts b/packages/coding-agent/src/session/session-maintenance.ts
+index 569b930a9bfb954443b378c1ba46b78e7f328e80..09c68042acc2f51ee671b521e5652007ec23a929 100644
+--- a/packages/coding-agent/src/session/session-maintenance.ts
++++ b/packages/coding-agent/src/session/session-maintenance.ts
+@@ -618,6 +618,7 @@ export interface SessionMaintenanceHost {
+ 	/** Codex-only request preference from the live session setting. */
+ 	preferWebsockets(model: Model): boolean | undefined;
+ 	model(): Model | undefined;
++	effectiveContextWindow?(model: Model | undefined): number;
+ 	thinkingLevel(): ThinkingLevel | undefined;
+ 	isDisposed(): boolean;
+ 	/** Model fallback is disabled (a per-call `model` subagent): no context promotion. */
+@@ -959,6 +960,10 @@ export class SessionMaintenance {
+ 		return this.#host.model();
+ 	}
+ 
++	#contextWindow(model: Model | undefined): number {
++		return this.#host.effectiveContextWindow?.(model) ?? model?.contextWindow ?? 0;
++	}
++
+ 	/**
+ 	 * Compaction policy in force for the active model (its `compaction.modelThresholds` entry applied).
+ 	 * While a retry fallback stands in for a primary that cannot replay the fallback's provider-native
+@@ -3439,7 +3444,7 @@ export class SessionMaintenance {
+ 		if (leafIdx < branch.length - 1 && !nativeAnthropic) {
+ 			const pendingTokens = Math.max(0, pendingContextTokens ?? 0);
+ 			const projectedWithPending = projected + pendingTokens;
+-			const contextWindow = model.contextWindow ?? 0;
++			const contextWindow = this.#contextWindow(model);
+ 			if (contextWindow > 0) {
+ 				const thresholdTokens = resolveThresholdTokens(contextWindow, settings);
+ 				const recoveryBand = Math.floor(thresholdTokens * COMPACTION_RECOVERY_BAND);
+@@ -3517,7 +3522,7 @@ export class SessionMaintenance {
+ 			});
+ 			const pendingTokens = Math.max(0, pendingContextTokens ?? 0);
+ 			const minProjectedWithPending = minProjected + pendingTokens;
+-			const contextWindow = model.contextWindow ?? 0;
++			const contextWindow = this.#contextWindow(model);
+ 			if (run.nativeAnthropic) {
+ 				if (contextWindow > 0 && minProjectedWithPending >= contextWindow) return false;
+ 				return true;
+@@ -3881,7 +3886,7 @@ export class SessionMaintenance {
+ 		if (!result.automaticContinuationBlocked) return result;
+ 		// A model, session or branch that replaced the one this pass measured gets a pass of its own.
+ 		if (this.#compactionKey() !== key) return { ...result, automaticContinuationBlocked: false };
+-		const contextWindow = this.#model?.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(this.#model);
+ 		const committed = this.#host.sessionManager.getLatestCompaction()?.id !== compactionBefore;
+ 		const tokens = committed
+ 			? (this.#host.getContextUsage({ contextWindow })?.tokens ?? 0) + (options.pendingContextTokens ?? 0)
+@@ -3916,7 +3921,7 @@ export class SessionMaintenance {
+ 			this.#host.sessionId(),
+ 			model?.provider,
+ 			model?.id,
+-			resolveThresholdTokens(model?.contextWindow ?? 0, settings),
++			resolveThresholdTokens(this.#contextWindow(model), settings),
+ 			settings.methodOrder,
+ 		]);
+ 	}
+@@ -4000,7 +4005,7 @@ export class SessionMaintenance {
+ 	getPendingColdCompaction(): PendingColdCompaction | undefined {
+ 		const model = this.#model;
+ 		if (!model) return undefined;
+-		const contextWindow = model.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(model);
+ 		if (contextWindow <= 0) return undefined;
+ 		const compactionSettings = this.#compactionSettings;
+ 		if (!compactionSettings.idleEnabled) return undefined;
+@@ -4042,7 +4047,7 @@ export class SessionMaintenance {
+ 		const model = this.#model;
+ 		const cold = options?.isUserTurn ? this.#takeColdCompactionState(model) : undefined;
+ 		if (!model) return;
+-		const contextWindow = model.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(model);
+ 		if (contextWindow <= 0) return;
+ 		const compactionSettings = this.#compactionSettings;
+ 
+@@ -4102,7 +4107,7 @@ export class SessionMaintenance {
+ 	 */
+ 	runWakeColdResumeIfNeeded(cancelled: () => boolean): Promise<boolean> | undefined {
+ 		const model = this.#model;
+-		const contextWindow = model?.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(model);
+ 		if (!model || contextWindow <= 0 || this.isCompacting) return undefined;
+ 		const settings = this.#compactionSettings;
+ 		if (!settings.idleEnabled || this.#isColdCompactionSuppressed() || this.#compactionFailed()) return undefined;
+@@ -4242,7 +4247,7 @@ export class SessionMaintenance {
+ 		if ((!context?.willContinue && submission === undefined) || signal?.aborted) return;
+ 
+ 		const model = this.#model;
+-		const contextWindow = model?.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(model);
+ 		if (contextWindow <= 0) return;
+ 		let coldPassRan = false;
+ 		if (submission !== undefined && model) {
+@@ -4439,7 +4444,7 @@ export class SessionMaintenance {
+ 		if (!providerRequiresCompaction && AIError.isSignedContentRejection(this.#model?.api, assistantMessage)) {
+ 			return COMPACTION_CHECK_NONE;
+ 		}
+-		const contextWindow = this.#model?.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(this.#model);
+ 		const generation = this.#host.promptGeneration();
+ 		// Skip overflow check if the message came from a different model.
+ 		// This handles the case where user switched from a smaller-context model (e.g. opus)
+@@ -4765,7 +4770,7 @@ export class SessionMaintenance {
+ 		) {
+ 			const foundModel = this.#host.modelRegistry.find(assistantMessage.provider, assistantMessage.model);
+ 			const failedModel = foundModel && this.#host.modelRegistry.fitContextWindow(foundModel, this.#host.settings);
+-			const failedWindow = failedModel?.contextWindow ?? 0;
++			const failedWindow = this.#contextWindow(failedModel);
+ 			const promotionTarget = failedModel
+ 				? resolveContextPromotionConfiguredTarget(failedModel, this.#host.modelRegistry.getAvailable())
+ 				: undefined;
+@@ -5081,7 +5086,7 @@ export class SessionMaintenance {
+ 		if (!cfgContextPromotionEnabled.get(this.#host.settings) || this.#host.modelFallbackDisabled?.()) return false;
+ 		const currentModel = this.#model;
+ 		if (!currentModel) return false;
+-		const contextWindow = currentModel.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(currentModel);
+ 		if (contextWindow <= 0) return false;
+ 		const targetModel = await this.resolveContextPromotionTarget(currentModel, contextWindow);
+ 		if (!targetModel) return false;
+@@ -5471,7 +5476,7 @@ export class SessionMaintenance {
+ 		settings: EngineCompactionSettings,
+ 		pendingTokens: number,
+ 	): number {
+-		const ctxWindow = this.#model?.contextWindow ?? 0;
++		const ctxWindow = this.#contextWindow(this.#model);
+ 		const shape = snapcompact.resolveShape(this.#model, cfgSnapcompactShape.get(this.#host.settings));
+ 		if (ctxWindow <= 0) return this.#snapcompactFrameHardCap(shape);
+ 		const reserve = effectiveReserveTokens(ctxWindow, settings);
+@@ -5577,7 +5582,7 @@ export class SessionMaintenance {
+ 
+ 	/** Tokens the live model's window leaves after the compaction reserve; unbounded when the window is unknown. */
+ 	#contextTokenBudget(settings: EngineCompactionSettings): number {
+-		const ctxWindow = this.#model?.contextWindow ?? 0;
++		const ctxWindow = this.#contextWindow(this.#model);
+ 		return ctxWindow > 0 ? ctxWindow - effectiveReserveTokens(ctxWindow, settings) : Number.POSITIVE_INFINITY;
+ 	}
+ 
+@@ -5608,7 +5613,7 @@ export class SessionMaintenance {
+ 	): Promise<snapcompact.CompactionResult | undefined> {
+ 		let result = await snapcompact.compact(preparation, options);
+ 		let framePayloadBytes = this.#snapcompactFramePayloadBytes(result);
+-		const ctxWindow = this.#model?.contextWindow ?? 0;
++		const ctxWindow = this.#contextWindow(this.#model);
+ 		const frameByteBudget = snapcompact.frameDataBytesBudget(this.#model);
+ 		const targetTokens =
+ 			ctxWindow > 0
+@@ -5710,7 +5715,7 @@ export class SessionMaintenance {
+ 	 * `/compact` keeps its window-fit check: the user asked for it.
+ 	 */
+ 	#snapcompactLeavesNoHeadroom(projectedTokens: number, settings: EngineCompactionSettings): boolean {
+-		const ctxWindow = this.#model?.contextWindow ?? 0;
++		const ctxWindow = this.#contextWindow(this.#model);
+ 		if (ctxWindow <= 0) return false;
+ 		return projectedTokens > Math.floor(resolveThresholdTokens(ctxWindow, settings) * COMPACTION_RECOVERY_BAND);
+ 	}
+@@ -5938,7 +5943,7 @@ export class SessionMaintenance {
+ 	}
+ 
+ 	#fixedContextExceedsRecoveryBand(): boolean {
+-		const contextWindow = this.#model?.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(this.#model);
+ 		if (contextWindow <= 0) return false;
+ 		const recoveryBand = Math.floor(
+ 			resolveThresholdTokens(contextWindow, this.#compactionSettings) * COMPACTION_RECOVERY_BAND,
+@@ -5995,7 +6000,7 @@ export class SessionMaintenance {
+ 	 * `pendingTokens` (see {@link #archiveTextPendingTokens}) shares the band.
+ 	 */
+ 	#compactionCreatedHeadroom(pendingTokens = 0): boolean {
+-		const contextWindow = this.#model?.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(this.#model);
+ 		if (contextWindow <= 0) return true;
+ 		const compactionSettings = this.#compactionSettings;
+ 		const usedTokens = compactionContextTokens(
+@@ -6079,7 +6084,7 @@ export class SessionMaintenance {
+ 	 * so a switch never lands on re-expanded history its window cannot hold.
+ 	 */
+ 	contextFitsModel(model: Model, excludedMessage?: AssistantMessage): boolean {
+-		const contextWindow = model.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(model);
+ 		if (contextWindow <= 0) return true;
+ 		const fitBudget = Math.max(
+ 			0,
+@@ -6357,7 +6362,7 @@ export class SessionMaintenance {
+ 		keptTailTokens: number,
+ 		readsText: boolean,
+ 	): number {
+-		const ctxWindow = this.#model?.contextWindow ?? 0;
++		const ctxWindow = this.#contextWindow(this.#model);
+ 		const shape = snapcompact.resolveShape(this.#model, cfgSnapcompactShape.get(this.#host.settings));
+ 		if (ctxWindow <= 0) return this.#snapcompactFrameHardCap(shape);
+ 		const thresholdTokens = resolveThresholdTokens(ctxWindow, settings);
+@@ -6448,7 +6453,7 @@ export class SessionMaintenance {
+ 		let maxFrames = this.#computeSnapcompactRescueMaxFrames(settings, keptTailTokens + pendingTokens, readsText);
+ 		if (maxFrames < 1 || maxFrames >= archive.frames.length) return undefined;
+ 		const includeThinking = snapcompact.readerIncludesThinking(model);
+-		const ctxWindow = model.contextWindow;
++		const ctxWindow = this.#contextWindow(model);
+ 		const band = ctxWindow
+ 			? COMPACTION_RECOVERY_BAND * resolveThresholdTokens(ctxWindow, settings) - pendingTokens
+ 			: undefined;
+@@ -6842,7 +6847,7 @@ export class SessionMaintenance {
+ 	 * work and to compact. `undefined` when the window is unknown.
+ 	 */
+ 	#archiveTextBudget(model: Model): number | undefined {
+-		const contextWindow = model.contextWindow ?? 0;
++		const contextWindow = this.#contextWindow(model);
+ 		if (contextWindow <= 0) return undefined;
+ 		const settings = resolveModelCompactionSettings(this.#host.settings, model);
+ 		return Math.floor(SNAPCOMPACT_POST_COMPACTION_TARGET * resolveThresholdTokens(contextWindow, settings));
+@@ -7250,7 +7255,7 @@ export class SessionMaintenance {
+ 			if (candidate === "remote" && liveModel && laterMethodUsable(index)) {
+ 				// The native lane hands the history to the model itself, which rejects more than its window holds
+ 				// before summarizing anything ("prompt is too long"). A configured endpoint is its own service.
+-				const contextWindow = liveModel.contextWindow ?? 0;
++				const contextWindow = this.#contextWindow(liveModel);
+ 				if (
+ 					!compactionSettings.remoteEndpoint &&
+ 					contextWindow > 0 &&
+@@ -7258,7 +7263,7 @@ export class SessionMaintenance {
+ 				) {
+ 					logger.debug("Skipping native remote compaction of history over the model's window", {
+ 						model: `${liveModel.provider}/${liveModel.id}`,
+-						contextWindow: liveModel.contextWindow,
++						contextWindow,
+ 					});
+ 					continue;
+ 				}
+@@ -8870,7 +8875,7 @@ export class SessionMaintenance {
+ 			// any supersede/drop-useless pruning that already rewrote the next prompt;
+ 			// without that pre-shake savings, shake can advance to the next preference
+ 			// even though the post-prune history is already inside the recovery band.
+-			const contextWindow = this.#model?.contextWindow ?? 0;
++			const contextWindow = this.#contextWindow(this.#model);
+ 			const compactionSettings = this.#compactionSettings;
+ 			let stillOverThreshold = false;
+ 			if (contextWindow > 0) {
+@@ -9033,8 +9038,8 @@ export class SessionMaintenance {
+ 	 */
+ 	get compactionBoundaries(): CompactionBoundaries | null {
+ 		const model = this.#model;
+-		const contextWindow = model?.contextWindow;
+-		if (!contextWindow) return null;
++		const contextWindow = this.#contextWindow(model);
++		if (!model || !contextWindow) return null;
+ 		const settings = this.#compactionSettings;
+ 		const compacts =
+ 			this.#usesExperimentalContextManagement() ||
+diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
+index 5506f6ba28ae48cc035f42fead18ff76c164b174..54f0e752f018cc59d62b7a26afc441b3299bc5df 100644
+--- a/packages/coding-agent/src/session/turn-recovery.ts
++++ b/packages/coding-agent/src/session/turn-recovery.ts
+@@ -372,6 +372,7 @@ export interface TurnRecoveryHost {
+ 	modelRegistry: ModelRegistry;
+ 	configWarnings: string[];
+ 	model(): Model | undefined;
++	effectiveContextWindow?(): number;
+ 	/**
+ 	 * Whether the live context fits `model`'s usable window. `excludedMessage`
+ 	 * identifies a failed assistant turn that will be removed before retrying, so
+@@ -2363,7 +2364,7 @@ export class TurnRecovery {
+ 
+ 		const id = this.#classifyRetryMessage(message);
+ 		// Context overflow is handled by compaction, not retry.
+-		const contextWindow = this.#host.model()?.contextWindow ?? 0;
++		const contextWindow = this.#host.effectiveContextWindow?.() ?? this.#host.model()?.contextWindow ?? 0;
+ 		if (AIError.isContextOverflow(message, contextWindow)) return false;
+ 
+ 		// Credential rotation and classifier fallbacks are safe only before
+@@ -3371,7 +3372,7 @@ export class TurnRecovery {
+ 		// failure — switching to the base model would just re-trigger it.
+ 		if (this.isClassifierRefusal(message)) return false;
+ 		const id = this.#classifyRetryMessage(message);
+-		if (AIError.isContextOverflow(message, model.contextWindow ?? 0)) return false;
++		if (AIError.isContextOverflow(message, this.#host.effectiveContextWindow?.() ?? model.contextWindow ?? 0)) return false;
+ 		if (AIError.is(id, AIError.Flag.UsageLimit)) return false;
+ 		if (AIError.is(id, AIError.Flag.AuthFailed)) return false;
+ 		// A thinking loop is the model's behavior, not a router fault: a base-model swap cannot fix it (issue #8760).
+@@ -3405,7 +3406,7 @@ export class TurnRecovery {
+ 		if (AIError.is(id, AIError.Flag.Abort) || AIError.is(id, AIError.Flag.UserInterrupt)) return false;
+ 		if (!retryFallbackAdmits(retrySettings.fallbackOn, AIError.is(id, AIError.Flag.UsageLimit))) return false;
+ 		// Text-ambiguous overflows waive the veto; usage-backed do not — see AIError.isTextAmbiguousContextOverflow (#9235).
+-		const contextWindow = model.contextWindow ?? 0;
++		const contextWindow = this.#host.effectiveContextWindow?.() ?? model.contextWindow ?? 0;
+ 		const textAmbiguousOverflow = AIError.isTextAmbiguousContextOverflow(id, message, contextWindow);
+ 		if (
+ 			!textAmbiguousOverflow &&
+diff --git a/packages/coding-agent/test/prompt-context-session.test.ts b/packages/coding-agent/test/prompt-context-session.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..995ea6f7127f9472886ade046e89dade37129344
+--- /dev/null
++++ b/packages/coding-agent/test/prompt-context-session.test.ts
+@@ -0,0 +1,198 @@
++import { expect, test } from "bun:test";
++import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
++import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
++import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
++import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
++import { createAgentSession, type ExtensionFactory } from "@oh-my-pi/pi-coding-agent/sdk";
++import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
++import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
++import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
++import { TempDir } from "@oh-my-pi/pi-utils";
++import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
++import { bareSessionOptions, initializeRunnerForTest } from "./helpers/sdk-bare-session";
++import { compactionResult, inlineExtensionRunner, stubTool, useSessionHarness } from "./helpers/agent-session-8";
++
++const harness = useSessionHarness();
++
++test.each([
++	[20_000, true],
++	[200_000, false],
++])("route capacity %i controls pre-prompt maintenance", async (capacity, expectedCompaction) => {
++	const mock = createMockModel({ contextWindow: expectedCompaction ? 128_000 : 8000, maxTokens: 4096, responses: [{ content: ["answer"] }] });
++	harness.authStorage.keys.setRuntime("mock", "test-key");
++	const manager = SessionManager.inMemory(harness.cwd);
++	for (let i = 0; i < 8; i++) {
++		manager.appendMessage({ role: "user", content: `question ${i} ${"history ".repeat(800)}`, timestamp: i * 2 });
++		manager.appendMessage({ ...createAssistantMessage(`answer ${i} ${"details ".repeat(800)}`), timestamp: i * 2 + 1 });
++	}
++	const extensionRunner = await inlineExtensionRunner(harness, manager, pi => {
++		pi.on("before_prompt_context", () => ({ contextWindow: capacity }));
++		pi.on("session_before_compact", event => ({ compaction: compactionResult(event.preparation) }));
++	});
++	const { session } = harness.create({
++		mock, model: mock, sessionManager: manager, agent: { convertToLlm }, config: { extensionRunner },
++		settings: { "compaction.enabled": true, "compaction.asyncEnabled": false, "compaction.methodOrder": ["soft"],
++			"compaction.keepRecentTokens": 1000, "compaction.autoContinue": false, "contextPromotion.enabled": false,
++			"todo.enabled": false },
++	});
++	session.agent.replaceMessages(session.buildDisplaySessionContext().messages);
++	const events: string[] = [];
++	session.subscribe(event => { if (event.type === "auto_compaction_start") events.push(event.reason); });
++	await session.prompt("foreground question");
++	expect(events.includes("threshold")).toBe(expectedCompaction);
++	expect(mock.calls).toHaveLength(1);
++});
++
++test.each([[20_000, true], [200_000, false]])("route capacity %i controls maintenance between tool requests", async (capacity, expectedCompaction) => {
++	const mock = createMockModel({ contextWindow: expectedCompaction ? 128_000 : 8000, maxTokens: 4096, responses: [
++		{ content: [{ type: "toolCall", id: "logs", name: "logs", arguments: {} }], usage: { input: 30_000, output: 10, totalTokens: 30_010 } },
++		{ content: ["answer"] },
++	] });
++	harness.authStorage.keys.setRuntime("mock", "test-key");
++	const manager = SessionManager.inMemory(harness.cwd);
++	const phases: string[] = [];
++	const extensionRunner = await inlineExtensionRunner(harness, manager, pi => {
++		pi.on("before_prompt_context", () => ({ contextWindow: capacity }));
++		pi.on("session_before_compact", event => {
++			phases.push("compact");
++			return { compaction: compactionResult(event.preparation) };
++		});
++	});
++	const { session } = harness.create({ mock, model: mock, sessionManager: manager, agent: { convertToLlm }, config: { extensionRunner },
++		tools: [stubTool("logs", async () => {
++			phases.push("tool");
++			return { content: [{ type: "text", text: "log line ".repeat(15_000) }] };
++		})],
++		settings: { "compaction.enabled": true, "compaction.asyncEnabled": false, "compaction.methodOrder": ["soft"],
++			"compaction.keepRecentTokens": 1000, "compaction.autoContinue": false, "contextPromotion.enabled": false,
++			"todo.enabled": false },
++	});
++	const events: string[] = [];
++	session.subscribe(event => { if (event.type === "auto_compaction_start") events.push(event.reason); });
++	await session.prompt("read logs then answer");
++	expect(events.includes("threshold")).toBe(expectedCompaction);
++	expect(phases).toEqual(expectedCompaction ? ["tool", "compact"] : ["tool"]);
++	expect(mock.calls).toHaveLength(2);
++	expect(JSON.stringify(mock.calls[1]!.context.messages).includes("compacted")).toBe(expectedCompaction);
++});
++
++test("aborted and previous-turn window callbacks cannot overwrite a live session", async () => {
++	const entered = Promise.withResolvers<void>();
++	let calls = 0;
++	const mock = createMockModel({ contextWindow: 128_000, handler: () => {
++		calls++;
++		entered.resolve();
++		return { content: ["answer"], delayMs: calls === 1 ? 60_000 : 0 };
++	} });
++	harness.authStorage.keys.setRuntime("mock", "test-key");
++	const callbacks: ((window: number) => void)[] = [];
++	const manager = SessionManager.inMemory(harness.cwd);
++	const extensionRunner = await inlineExtensionRunner(harness, manager, pi => {
++		pi.on("before_prompt_context", event => {
++			callbacks.push(event.updateContextWindow!);
++			return { contextWindow: 200_000 };
++		});
++		pi.on("before_agent_start", () => {
++			if (callbacks.length === 2) {
++				callbacks[0]!(1000);
++				expect(session.effectiveContextWindow).toBe(200_000);
++				callbacks[1]!(90_000);
++			}
++		});
++	});
++	const { session } = harness.create({ mock, model: mock, sessionManager: manager, agent: { convertToLlm }, config: { extensionRunner }, settings: { "todo.enabled": false } });
++	const prompting = session.prompt("cancel this request");
++	await entered.promise;
++	expect(session.effectiveContextWindow).toBe(200_000);
++	await session.abort();
++	await prompting;
++	callbacks[0]!(1000);
++	expect(session.effectiveContextWindow).toBe(128_000);
++	await session.prompt("next request");
++	expect(session.effectiveContextWindow).toBe(90_000);
++	expect(mock.calls).toHaveLength(2);
++});
++
++test("aborting a pending foreground preflight releases its late route without dispatch", async () => {
++	const mock = createMockModel({ responses: [{ content: ["answer"] }] });
++	harness.authStorage.keys.setRuntime("mock", "test-key");
++	const manager = SessionManager.inMemory(harness.cwd);
++	const entered = Promise.withResolvers<void>();
++	const pending = Promise.withResolvers<{ contextWindow: number; cleanup: () => void }>();
++	let released = 0;
++	const extensionRunner = await inlineExtensionRunner(harness, manager, pi => {
++		pi.on("before_prompt_context", () => {
++			entered.resolve();
++			return pending.promise;
++		});
++	});
++	const { session } = harness.create({ mock, model: mock, sessionManager: manager, agent: { convertToLlm },
++		config: { extensionRunner }, settings: { "todo.enabled": false } });
++	const prompting = session.prompt("cancel this prompt").catch(() => {});
++	await entered.promise;
++	const aborting = session.abort();
++	pending.resolve({ contextWindow: 200_000, cleanup: () => { released++; } });
++	await Promise.all([prompting, aborting]);
++	expect(mock.calls).toHaveLength(0);
++	expect(released).toBe(1);
++	expect(session.effectiveContextWindow).toBe(mock.contextWindow);
++});
++
++test("foreground prompt resolves capacity before dispatch and passes its route to the provider", async () => {
++	const dir = TempDir.createSync("omp-prompt-context-");
++	const auth = createInMemoryAuthStorage();
++	const registry = new ModelRegistry(auth, dir.join("models.json"));
++	const settings = Settings.isolated({ "compaction.enabled": false, "retry.enabled": false, "todo.enabled": false });
++	settings.setModelRole("default", "prompt-context-test/model");
++	const route = {};
++	const events: string[] = [];
++	let released = 0;
++	const extension: ExtensionFactory = pi => {
++		pi.registerProvider("prompt-context-test", {
++			baseUrl: "https://example.invalid",
++			apiKey: "test-key",
++			api: "prompt-context-test-api",
++			models: [{ id: "model", name: "model", input: ["text"], contextWindow: 128_000, maxTokens: 4096,
++				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
++			streamSimple: (model, context, options) => {
++				events.push("provider");
++				expect(options?.promptContextRoute).toBe(route);
++				expect(JSON.stringify(context.messages)).toContain("foreground question");
++				const stream = createAssistantMessageEventStream();
++				const message = { ...createAssistantMessage("answer"), api: model.api, provider: model.provider, model: model.id };
++				stream.push({ type: "start", partial: message });
++				stream.push({ type: "done", reason: "stop", message });
++				return stream;
++			},
++		});
++		pi.on("before_prompt_context", event => {
++			events.push("context");
++			expect(event.reason).toBe("prompt");
++			expect(event.options.sessionId).toBeTruthy();
++			expect(JSON.stringify(event.context.messages)).toContain("foreground question");
++			return { contextWindow: 200_000, route, cleanup: () => { released++; } };
++		});
++		pi.on("before_agent_start", () => {
++			events.push("start");
++			expect(session?.effectiveContextWindow).toBe(200_000);
++		});
++	};
++	let session: AgentSession | undefined;
++	try {
++		({ session } = await createAgentSession({
++			...bareSessionOptions(), cwd: dir.path(), agentDir: dir.path(), authStorage: auth, modelRegistry: registry,
++			sessionManager: SessionManager.inMemory(dir.path()), settings, extensions: [extension], rules: [],
++			preloadedCustomToolPaths: [], toolNames: [],
++		}));
++		initializeRunnerForTest(session.extensionRunner);
++		await session.prompt("foreground question");
++		expect(events).toEqual(["context", "start", "provider"]);
++		expect(released).toBe(1);
++		expect(session.effectiveContextWindow).toBe(200_000);
++	} finally {
++		await session?.dispose();
++		registry.clearSourceRegistrations("<inline-0>");
++		auth.close();
++		await dir.remove();
++	}
++});
+diff --git a/packages/coding-agent/test/prompt-context.test.ts b/packages/coding-agent/test/prompt-context.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..96df4eccccf57b6ead512f1a168f783b9f03cfc5
+--- /dev/null
++++ b/packages/coding-agent/test/prompt-context.test.ts
+@@ -0,0 +1,63 @@
++import { expect, test } from "bun:test";
++import type { Model } from "@oh-my-pi/pi-ai";
++import { PromptContextRuntime } from "../src/session/prompt-context";
++import type { BeforePromptContextEvent } from "../src/extensibility/extensions/types";
++
++const model = { provider: "sub2api", id: "auto", api: "sub2api-auto", contextWindow: 128_000 } as Model;
++
++function event(signal: AbortSignal, promptId = "first"): BeforePromptContextEvent {
++	return { type: "before_prompt_context", model, context: { messages: [] }, options: {}, signal, promptId, reason: "prompt" };
++}
++
++test("budget survives route cleanup but resets on session change", async () => {
++	const runtime = new PromptContextRuntime();
++	const route = {};
++	let cleanups = 0;
++	await runtime.resolve(event(new AbortController().signal), "session", async () => ({
++		contextWindow: 200_000, route, cleanup: () => { cleanups++; },
++	}), () => true);
++	expect(runtime.route(model, "session")).toBe(route);
++	expect(runtime.contextWindow(model, "session")).toBe(200_000);
++	expect(runtime.contextWindow(model, "other")).toBe(128_000);
++	await runtime.clearOwned("first");
++	expect(cleanups).toBe(1);
++	expect(runtime.route(model, "session")).toBeUndefined();
++	expect(runtime.contextWindow(model, "session")).toBe(200_000);
++	await runtime.clear(true);
++	expect(runtime.contextWindow(model, "session")).toBe(128_000);
++});
++
++test("aborted owner cannot change its window before route cleanup runs", async () => {
++	const runtime = new PromptContextRuntime();
++	const controller = new AbortController();
++	let update!: (contextWindow: number) => void;
++	await runtime.resolve(event(controller.signal), "session", async resolved => {
++		update = resolved.updateContextWindow!;
++		return { contextWindow: 200_000 };
++	}, () => true);
++	update(90_000);
++	expect(runtime.contextWindow(model, "session")).toBe(90_000);
++	const revision = runtime.revision;
++	controller.abort();
++	update(20_000);
++	expect(runtime.contextWindow(model, "session")).toBe(90_000);
++	expect(runtime.revision).toBe(revision);
++});
++
++test("late async route is released after abort or switch", async () => {
++	for (const abort of [true, false]) {
++		const runtime = new PromptContextRuntime();
++		const controller = new AbortController();
++		const pending = Promise.withResolvers<{ contextWindow: number; cleanup: () => void }>();
++		let cleanups = 0;
++		const resolving = runtime.resolve(event(controller.signal), "session", () => pending.promise, () => true);
++		await Promise.resolve();
++		if (abort) controller.abort();
++		else await runtime.clear(true);
++		pending.resolve({ contextWindow: 200_000, cleanup: () => { cleanups++; } });
++		await resolving;
++		expect(cleanups).toBe(1);
++		expect(runtime.route(model, "session")).toBeUndefined();
++		expect(runtime.contextWindow(model, "session")).toBe(128_000);
++	}
++});
+-- 
+2.98.0
+

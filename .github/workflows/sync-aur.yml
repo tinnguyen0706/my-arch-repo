@@ -132,6 +132,12 @@ jobs:
                   exit 0
                 fi
 
+                if grep -Eq '^[[:space:]]*_manual_update=true[[:space:]]*(#.*)?$' "$pkg/PKGBUILD"; then
+                  echo "Skipping local package requiring manual updates: $pkg"
+                  touch "$STATUS_DIR/skipped/$pkg"
+                  exit 0
+                fi
+
                 # Tìm địa chỉ GitHub repo từ url hoặc source trong PKGBUILD
                 gh_repo=$(grep -E 'url="https://github.com/[^"]+"' "$pkg/PKGBUILD" | head -n 1 | sed -E 's/.*url="https:\/\/github\.com\/([^"]+)".*/\1/' || true)
                 if [[ -z "$gh_repo" ]]; then
