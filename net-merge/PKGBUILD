@@ -1,5 +1,5 @@
 pkgname=net-merge
-pkgver=0.4.8
+pkgver=0.4.9
 pkgrel=2
 pkgdesc="Use all your network adapters at once. net-merge spreads every new connection over Wi-Fi, Ethernet and phone tethers, so downloads, games and browsers get the combined speed. It needs no server and no VPN. The tray icon needs StatusNotifierItem support."
 arch=('x86_64')
@@ -16,8 +16,8 @@ source=("$_archive.upstream::https://pkg.net-merge.org/arch/x86_64/$_archive"
         "$_archive.signature::https://pkg.net-merge.org/arch/x86_64/$_archive.sig"
         "net-merge-key.pub::https://raw.githubusercontent.com/net-merge/net-merge/v$pkgver/packaging/apt-signing-key.asc")
 sha256sums=(
-  '0807e75e40de6edb58330a32653e32821bb39ade79c662ad93ee35897aeded13'
-  '7821bb5481de031a4935e0b3e19e503b20726895f8dd071a1737a66ab6785daa'
+  '1dad7e68cfe3e35ff18365fb0297b87a40bd7f2b8eafcc4b96cceea90d284b21'
+  '6dfc03bd158926fd67348a900c3b69432151fa17d75434cb3fb4d6fcfe939836'
   '00ea8ecb629abfef908d372a6f7646f779522abe52fa75efc4b7755376baa1a8'
 )
 
