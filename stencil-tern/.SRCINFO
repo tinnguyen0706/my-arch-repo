@@ -1,6 +1,6 @@
 pkgbase = stencil-tern
 	pkgdesc = A Rust native workspace that will go anywhere you do.
-	pkgver = 1.0.8
+	pkgver = 1.1.0
 	pkgrel = 1
 	url = https://github.com/stencil-hq/tern
 	arch = x86_64
@@ -28,7 +28,7 @@ pkgbase = stencil-tern
 	options = !strip
 	options = !debug
 	options = !lto
-	source = tern-1.0.8.tar.gz::https://github.com/stencil-hq/tern/archive/refs/tags/v1.0.8.tar.gz
-	sha256sums = 95c714e16aca276b97519b7c05cdfd370a38a8cb48cf8fd736a7c74cce9e16de
+	source = tern-1.1.0.tar.gz::https://github.com/stencil-hq/tern/archive/refs/tags/v1.1.0.tar.gz
+	sha256sums = 0b576b73e2449fcd7c9d453c4d2f0c1908df21a40e240ee7261ac19335900384
 
 pkgname = stencil-tern
